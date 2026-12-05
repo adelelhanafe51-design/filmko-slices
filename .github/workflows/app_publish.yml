@@ -1,0 +1,105 @@
+name: app publish
+run-name: app publish ${{ inputs.versionName }} (build, verify signing, upload the APK to the mirror release)
+# Why this exists: app_patch_build encrypts its APK for a key holder outside CI, so nothing in CI could ever publish it.
+# The APK is a public download anyway, so this workflow builds, verifies the signing cert, and uploads it straight to the
+# mirror release that /filmko.apk redirects to. Nothing else changes: no config flip here (that stays with release_cfg).
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "source branch", required: false, default: "wip-app-parts" }
+      patch: { description: "patch file under tools/ (empty = publish the branch as-is)", required: false, default: "" }
+      publish: { description: "upload the built APK to the mirror/HF (false = build only, keep APK as artifact)", required: false, default: "true" }
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      K: ${{ secrets.BUILD_SSH_KEY }}
+      KS_B64: ${{ secrets.KS_B64 }}
+      KS_PASS: ${{ secrets.KS_PASS }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      MT: ${{ secrets.MOSTAFA_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: clone source and apply the patch
+        run: |
+          set -eu
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$K" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H github.com >> ~/.ssh/known_hosts 2>/dev/null
+          git clone --depth 1 --branch "${{ inputs.ref }}" git@github.com:adelelhanafe51-design/filmko-source.git src
+          cd src && git log -1 --format='base %h %s'
+          if [ -n "${{ inputs.patch }}" ]; then git apply --whitespace=nowarn "$GITHUB_WORKSPACE/tools/${{ inputs.patch }}" && echo "patch applied"; else echo "no patch: the branch carries the change"; fi
+          git status --short | head -20
+          grep -n 'versionCode\|versionName' app/build.gradle.kts
+          grep -n 'hmPer' app/src/main/java/com/filmko/app/HeroSlider.kt
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: build (release key from secrets)
+        working-directory: src
+        run: |
+          set -eu
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          printf '%s' "$KS_B64" | base64 -d > /tmp/ks.p12
+          printf '%s' "$SEAL_KEY" > /tmp/seal.key
+          ALIAS=$(keytool -list -keystore /tmp/ks.p12 -storetype PKCS12 -storepass "$KS_PASS" 2>/dev/null | grep -i "PrivateKeyEntry" | head -1 | cut -d, -f1)
+          echo "keystore alias: $ALIAS"
+          KEYSTORE_PATH=/tmp/ks.p12 KEYSTORE_PASSWORD="$KS_PASS" KEY_ALIAS="$ALIAS" KEY_PASSWORD="$KS_PASS" SEAL_KEY_FILE=/tmp/seal.key \
+            gradle assembleRelease --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" > /tmp/g.log 2>&1 || { grep -E "^e: |error:" /tmp/g.log | head -30; tail -5 /tmp/g.log; exit 1; }
+      - name: verify signing key, sha256, size
+        id: verify
+        run: |
+          set -eu
+          APK=$(ls src/app/build/outputs/apk/release/*.apk | head -1)
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1); SZ=$(stat -c%s "$APK")
+          CERT=$(keytool -printcert -jarfile "$APK" 2>/dev/null | grep "SHA256:" | head -1 | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "sha256=$SHA size=$SZ cert=$CERT"
+          [ "$CERT" = "59b4ce7c7b5c230472888e229ec6eaf92e1a5ef60e6156b3a70d83458bdff117" ] || { echo "WRONG SIGNING KEY - refusing to publish"; exit 1; }
+          cp "$APK" /tmp/filmko.apk
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"; echo "size=$SZ" >> "$GITHUB_OUTPUT"; echo "cert=$CERT" >> "$GITHUB_OUTPUT"
+      - name: upload to the mirror release (the /filmko.apk redirect target)
+        if: ${{ inputs.publish != 'false' }}
+        run: |
+          set -eu
+          [ -n "${MT:-}" ] || { echo "MOSTAFA_TOKEN missing"; exit 1; }
+          R=mostafaahmed-gif/filmko-mirror
+          REM=$(GH_TOKEN="$MT" gh api rate_limit --jq '.resources.core.remaining' 2>/dev/null || echo 0)
+          echo "mirror token remaining: ${REM:-0}"
+          # التوكن اللي خلص كوتا بيرجع فشل على release view وبعدها 422 على create — نفشل بصوت عالي بدل ما نرفع نسخه قديمه
+          if [ "${REM:-0}" -lt 30 ]; then echo "MIRROR_TOKEN_EXHAUSTED: ${REM:-0} requests left"; exit 1; fi
+          if ! GH_TOKEN="$MT" gh release view app-latest -R "$R" >/dev/null 2>&1; then
+            GH_TOKEN="$MT" gh api -X POST "repos/$R/releases" -f tag_name=app-latest -f name=app-latest -f body="Filmko APK (latest)" -F prerelease=true >/dev/null 2>&1 || true
+            GH_TOKEN="$MT" gh release view app-latest -R "$R" >/dev/null 2>&1 || { echo "mirror release app-latest not reachable"; exit 1; }
+          fi
+          GH_TOKEN="$MT" gh release upload app-latest /tmp/filmko.apk -R "$R" --clobber
+          echo "uploaded: https://github.com/$R/releases/download/app-latest/filmko.apk"
+      - name: upload to HuggingFace (the worker's first /app.apk mirror)
+        if: ${{ inputs.publish != 'false' }}
+        continue-on-error: true
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -eu
+          [ -n "${HF_TOKEN:-}" ] || { echo "no HF token secret: skipped"; exit 0; }
+          pip install -q huggingface_hub
+          python3 -c "import os;from huggingface_hub import HfApi;HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj='/tmp/filmko.apk',path_in_repo='filmko.apk',repo_id='maser0000000/filmko-storage',repo_type='dataset');print('hf uploaded')"
+          echo "https://huggingface.co/datasets/maser0000000/filmko-storage/resolve/main/filmko.apk"
+      - name: prove the live link matches what we built
+        if: ${{ inputs.publish != 'false' }}
+        run: |
+          set -eu
+          sleep 5
+          curl -sL -o /tmp/dl.apk https://github.com/mostafaahmed-gif/filmko-mirror/releases/download/app-latest/filmko.apk
+          A=$(sha256sum /tmp/dl.apk | cut -d' ' -f1); B="${{ steps.verify.outputs.sha }}"
+          echo "downloaded sha256=$A built sha256=$B size=$(stat -c%s /tmp/dl.apk)"
+          [ "$A" = "$B" ] || { echo "LIVE FILE DOES NOT MATCH THE BUILD"; exit 1; }
+          echo "verified: the public link serves exactly this build"
+      - name: keep the built APK as an artifact (verification build)
+        if: ${{ inputs.publish == 'false' }}
+        uses: actions/upload-artifact@v4
+        with: { name: filmko-apk, path: /tmp/filmko.apk, if-no-files-found: error }

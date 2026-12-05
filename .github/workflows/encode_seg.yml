@@ -29,7 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      GH_TOKEN: ${{ secrets.HOME_TOKEN || github.token }}
+      # uploads go to the release that owns this run: the home repo when 'home' is set, otherwise this repo
+      GH_TOKEN: ${{ inputs.home != '' && secrets.HOME_TOKEN || github.token }}
       HOME_REPO: ${{ inputs.home }}
       URL: ${{ inputs.url }}
       VID: ${{ inputs.id }}

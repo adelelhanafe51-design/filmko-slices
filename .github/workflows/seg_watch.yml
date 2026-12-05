@@ -1,0 +1,202 @@
+name: seg watch
+run-name: seg watch
+# One cheap run follows every detached fetch (release det-<id>): re-dispatches lost slices, and once all slices are
+# done re-runs fetch (resume path) to merge, encrypt and publish. Replaces one idle runner per film with one in total.
+on:
+  workflow_dispatch:
+    inputs:
+      once:
+        description: "1 = one pass then exit (debug)"
+        required: false
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: seg-watch
+  cancel-in-progress: false
+jobs:
+  w:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      ONCE: ${{ inputs.once }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: cancel fetch runs stuck past 25 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          now=$(date -u +%s)
+          # الفيلم الطويل بياخد أكتر من 25 دقيقة بشكل طبيعي (شرائح + دمج). بنلغي فقط لو مفيش شريحة شغالة له،
+          # أو لو عدّى 90 دقيقة. قبل كده كان بيقطع أي فيلم طويل قبل ما ينشر.
+          ACTIVE_SEG="$(curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/encode_seg.yml/runs?status=in_progress&per_page=100" | jq -r '.workflow_runs[]?|.display_title' 2>/dev/null || true)"
+          curl -s -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/fetch.yml/runs?status=in_progress&per_page=100" \
+          | jq -r '.workflow_runs[] | "\(.id)\t\(.run_started_at)\t\(.display_title)"' | while IFS="$(printf '\t')" read -r id ts title; do
+              [ -n "$id" ] || continue
+              start=$(date -u -d "$ts" +%s 2>/dev/null || echo "$now")
+              age=$(( (now - start) / 60 ))
+              vid="${title#fetch }"
+              busy=0; printf '%s\n' "$ACTIVE_SEG" | grep -q -- "$vid" && busy=1
+              if { [ "$age" -ge 25 ] && [ "$busy" = 0 ]; } || [ "$age" -ge 90 ]; then
+                code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel")
+                echo "cancelled stuck fetch $id ($vid, ${age} min, busy=$busy, http $code)"
+              else
+                echo "keep fetch $id ($vid, ${age} min, busy=$busy)"
+              fi
+            done
+      - name: watch
+        run: |
+          set +e
+          set -u
+          MAIN="$GITHUB_REPOSITORY"
+          # reads rotate over the read-only tokens of the other accounts (public repo); writes and any rate-limited read use GH_TOKEN
+          RDT=(); [ -n "${GH_RD1:-}" ] && RDT+=("$GH_RD1"); [ -n "${GH_RD2:-}" ] && RDT+=("$GH_RD2"); RDI=0; MAINTOK="$GH_TOKEN"
+          gh() {
+            if [ "${#RDT[@]}" -gt 0 ] && [ "${GH_TOKEN:-}" = "$MAINTOK" ] && { [ "${1:-} ${2:-}" = "release view" ] || [ "${1:-} ${2:-}" = "release list" ] || [ "${1:-} ${2:-}" = "run list" ] || [ "${1:-} ${2:-}" = "release download" ]; }; then
+              RDI=$((RDI+1)); local o; o="$(GH_TOKEN="${RDT[$((RDI % ${#RDT[@]}))]}" command gh "$@" 2>/tmp/gherr)"; local rc=$?
+              if [ $rc -eq 0 ] || ! grep -qi "rate limit" /tmp/gherr; then printf '%s' "$o"; [ -n "$o" ] && echo; return $rc; fi
+            fi
+            command gh "$@"
+          }
+          R=("$MAIN"); T=("$GH_TOKEN")
+          while IFS='|' read -r fr ft; do
+            [ -n "$ft" ] || continue
+            echo "::add-mask::$ft"
+            [ "${fr,,}" = "${MAIN,,}" ] && continue
+            c="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ft" "https://api.github.com/repos/$fr/actions/workflows/encode_seg.yml")"
+            [ "$c" = 200 ] && { R+=("$fr"); T+=("$ft"); }
+          done < <(for try in 1 2 3; do o="$(node tools/gh_fleet.mjs 2>/dev/null || true)"; [ -n "$o" ] && { printf '%s\n' "$o"; break; }; sleep 3; done)
+          echo "accounts: ${#R[@]}"
+          ghx() { local i="$1"; shift; GH_TOKEN="${T[$i]}" gh "$@"; }
+          declare -A TRY LASTD RES
+          idle=0; end=$(( $(date +%s) + 3300 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            DETS="$(gh release list -L 100 --json tagName,createdAt -q '.[]|select(.tagName|startswith("det-"))|"\(.tagName) \(.createdAt|fromdateiso8601)"' 2>/dev/null | sort -k2 -nr | head -16 || true)"
+            # رتّب الأفلام بالأكثر إنجازاً أولاً (أقرب فيلم للاكتمال يتغذى قبل أي فيلم جديد)
+            if [ -n "$DETS" ]; then
+              _sorted=""
+              while read -r _t _ts; do
+                [ -n "$_t" ] || continue
+                _v="${_t#det-}"; _d=0
+                for _i in "${!R[@]}"; do
+                  _c="$(ghx "$_i" release view "part-$_v" -R "${R[$_i]}" --json assets -q '[.assets[]|select(.name|startswith("done-"))]|length' 2>/dev/null || echo 0)"
+                  case "$_c" in ''|*[!0-9]*) _c=0 ;; esac
+                  _d=$(( _d + _c ))
+                done
+                _sorted+="$((1000 - _d)) $_t $_ts"$'\n'
+              done <<< "$DETS"
+              DETS="$(printf '%s' "$_sorted" | sort -n | awk '{print $2" "$3}')"
+            fi
+            if [ -z "$DETS" ]; then idle=$((idle+1)); [ "$idle" -ge 3 ] && break; sleep 20; continue; fi
+            idle=0; now=$(date +%s); echo "$(date -u +%H:%M:%S) watching: $(printf '%s\n' "$DETS" | wc -l) detached film(s)"
+            # adaptive slice cap: 16 while the source is healthy, 8 as soon as slices fail (data errors) in the last 20 min
+            ACTIVE=0; FAILS=0; OKS=0; CUT=$(date -u -d '-20 min' +%Y-%m-%dT%H:%M:%SZ); declare -A LOAD=() REM=()
+            for i in "${!R[@]}"; do
+              o="$(ghx "$i" run list -R "${R[$i]}" -w encode_seg.yml -L 100 --json status,conclusion,updatedAt -q '[ (map(select(.status!="completed"))|length), (map(select(.status=="completed" and .conclusion=="failure" and .updatedAt>"'"$CUT"'"))|length), (map(select(.conclusion=="success" and .updatedAt>"'"$CUT"'"))|length) ]|@tsv' 2>/dev/null || true)"
+              set -- $o; a="${1:-0}"; f="${2:-0}"; k="${3:-0}"; case "$a$f$k" in *[!0-9]*) a=0; f=0; k=0 ;; esac
+              ACTIVE=$((ACTIVE+a)); FAILS=$((FAILS+f)); OKS=$((OKS+k))
+              LOAD[$i]=$a   # حمل كل حساب مرة واحدة في الدورة (بدل استعلام لكل شريحة = 96×4 طلب كل دورة)
+            done
+            # حصة كل توكن: حساب قرب يخلص (أقل من 150 طلب) ما نبعتش عليه شرائح لحد ما يرجع
+            for i in "${!R[@]}"; do
+              rem="$(ghx "$i" api rate_limit 2>/dev/null | jq -r '.resources.core.remaining // 0' 2>/dev/null || echo 0)"
+              case "$rem" in ''|*[!0-9]*) rem=0 ;; esac
+              REM[$i]=$rem
+            done
+            # السقف = 20 × عدد الحسابات (يكبر لوحده لما نضيف حساب) - أمر عادل 6:05
+            FULLCAP=$(( ${#R[@]} * 20 )); [ "$FULLCAP" -lt 20 ] && FULLCAP=20
+            if [ "$FAILS" -ge 2 ] && [ $((FAILS*10)) -gt "$OKS" ]; then SEGCAP=8; else SEGCAP=$FULLCAP; fi
+            echo "active slices (all films): $ACTIVE (cap $SEGCAP, last20min ok=$OKS fail=$FAILS)"
+            while read -r dtag dts; do
+              [ -n "$dtag" ] || continue
+              vid="${dtag#det-}"; TAG="v-$vid"
+              if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG already published: dropping $dtag"; gh release delete "$dtag" --cleanup-tag -y >/dev/null 2>&1 || true; continue; fi
+              if [ $(( now - dts )) -gt 14400 ]; then echo "$dtag older than 4h: dropping"; gh release delete "$dtag" --cleanup-tag -y >/dev/null 2>&1 || true; continue; fi
+              gh release download "$dtag" -R "$MAIN" -p det.json -O "/tmp/d-$vid.json" --clobber 2>/tmp/dl.err || { echo "$dtag: det.json download failed: $(head -c 200 /tmp/dl.err) | api: $(gh api "repos/$MAIN/releases/tags/$dtag" 2>&1 | head -c 200) | whoami: $(gh api repos/$MAIN/releases?per_page=100 -q '[.[]|select(.tag_name==\"'"$dtag"'\")|.draft]|@csv' 2>&1 | head -c 80)"; continue; }
+              nseg="$(jq -r .nseg "/tmp/d-$vid.json")"; sl="$(jq -r .sl "/tmp/d-$vid.json")"
+              segq="$(jq -r .segq "/tmp/d-$vid.json")"; sbr="$(jq -r .sbr "/tmp/d-$vid.json")"
+              job="$(jq -r .job_id "/tmp/d-$vid.json")"; item="$(jq -r .item_id "/tmp/d-$vid.json")"
+              doc="$(jq -r .doc_path "/tmp/d-$vid.json")"; prio="$(jq -r .prio "/tmp/d-$vid.json")"
+              pj="$(jq -r .p "/tmp/d-$vid.json")"; url=""; srcs=""; ref=""
+              if [ -n "$pj" ] && [ "$pj" != null ]; then
+                pl="$(printf '%s' "$pj" | openssl enc -d -aes-256-cbc -pbkdf2 -pass env:SEAL_KEY -base64 -A 2>/dev/null || true)"
+                url="$(printf '%s' "$pl" | jq -r '.u // ""' 2>/dev/null)"; srcs="$(printf '%s' "$pl" | jq -r '.s // ""' 2>/dev/null)"; ref="$(printf '%s' "$pl" | jq -r '.r // ""' 2>/dev/null)"
+                { printf '%s\n' "$url"; printf '%s\n' "$srcs"; printf '%s\n' "$ref"; } | while IFS= read -r m; do [ -n "$m" ] && echo "::add-mask::$m"; done
+              fi
+              nacc="$(jq -r '.nacc // 1' "/tmp/d-$vid.json")"
+              # nacc في det.json اتكتب وقت ما كان فيه 5 حسابات؛ p4w8x اتوقف نهائياً فبقى 4. الشرط القديم كان بيمنع أي إرسال لأي فيلم أحدث من 30 دقيقة (وده اللي خلا المقاعد فاضية).
+              nacc_min=$(( nacc < 2 ? nacc : 2 ))
+              if [ "${#R[@]}" -lt "$nacc_min" ]; then echo "$TAG: only ${#R[@]} of $nacc accounts reachable, skipping this pass"; continue; fi
+              have="$(for i in "${!R[@]}"; do ghx "$i" release view "part-$vid" -R "${R[$i]}" --json assets -q '.assets[].name' 2>/dev/null; done | sort -u)"
+              HBL="$(for i in "${!R[@]}"; do ghx "$i" release view "part-$vid" -R "${R[$i]}" --json assets -q '.assets[]|select(.name|startswith("hb-"))|"\(.name) \(.updatedAt)"' 2>/dev/null; done)"
+              nd="$(printf '%s\n' "$have" | grep -cE '^done-[0-9]+\.txt$' || true)"; case "$nd" in ''|*[!0-9]*) nd=0 ;; esac
+              echo "chk $TAG accounts=${#R[@]} have_lines=$(printf '%s\n' "$have" | grep -c .) nd=$nd nseg=$nseg"
+              if [ "$nd" -ge "$nseg" ]; then
+                act="$(gh run list -w fetch.yml -L 50 --json displayTitle,status -q '[.[]|select(.displayTitle=="fetch '"$vid"'" and .status!="completed")]|length' 2>/dev/null || echo 0)"
+                if [ "${act:-0}" = 0 ] && [ $(( now - ${LASTD[$vid]:-0} )) -gt 300 ]; then
+                  fa=(-f id="$vid"); [ -n "$job" ] && fa+=(-f job_id="$job"); [ -n "$item" ] && fa+=(-f item_id="$item"); [ -n "$doc" ] && fa+=(-f doc_path="$doc"); [ -n "$prio" ] && fa+=(-f prio="$prio"); [ -n "$url" ] && fa+=(-f url="$url"); [ -n "$srcs" ] && fa+=(-f sources="$srcs"); [ -n "$ref" ] && fa+=(-f referer="$ref")
+                  if gh workflow run fetch.yml "${fa[@]}" >/dev/null 2>&1; then LASTD[$vid]=$now; echo "T_RESUME_DISPATCH $(date -u +%H:%M:%S) $TAG all $nseg slices done"; fi
+                fi
+                continue
+              fi
+              # failover for slices that have no live run (or a hung one)
+              RUNS=""
+              for i in "${!R[@]}"; do
+                RUNS+="$(ghx "$i" run list -R "${R[$i]}" -w encode_seg.yml -L 100 --json databaseId,displayTitle,status,createdAt,startedAt -q '.[]|select(.displayTitle|test("encode-seg '"$TAG"' "))|"\(.displayTitle|split(" ")|last) \(.status) \((if ((.startedAt//"")=="") then .createdAt else .startedAt end)|fromdateiso8601) \(.databaseId) '"$i"'"' 2>/dev/null || true)"$'\n'
+              done
+              for ((si=0; si<nseg; si++)); do
+                printf '%s\n' "$have" | grep -qx "done-$si.txt" && continue
+                [ "${TRY[$vid-$si]:-0}" -ge 6 ] && continue
+                live="$(printf '%s\n' "$RUNS" | awk -v k="$si" 'NF && $1==k && $2 ~ /^(in_progress|queued|pending|requested|waiting)$/' )"
+                if [ -n "$live" ]; then
+                  hbt=0; hbu="$(printf '%s\n' "$HBL" | awk -v n="hb-$si.txt" '$1==n {print $2}' | sort | tail -n1)"; [ -n "$hbu" ] && hbt="$(date -d "$hbu" +%s 2>/dev/null || echo 0)"
+                  # cancel only a slice whose folder has not grown for 7 min (no heartbeat), or one running over 60 min
+                  # لو مفيش نبض خالص للشريحة (مفيش hb-<idx>) نديها 25 دقيقة قبل الإلغاء بدل 7،
+                  # عشان غياب النبض ممكن يكون عيب تسجيل مش تعليق حقيقي (مقيس: 46 إلغاء و0 مقطع مكتمل)
+                  has_hb="$(printf '%s\n' "$HBL" | awk -v n="hb-$si.txt" '$1==n' | wc -l)"
+                  lim=420; [ "${has_hb:-0}" -eq 0 ] && lim=1500
+                  hung="$(printf '%s\n' "$live" | awk -v now="$now" -v hb="$hbt" -v lim="$lim" '$2=="in_progress" { lp=$3; if (hb>lp) lp=hb; if ((now-lp)>lim || (now-$3)>3600) print $4" "$5 }')"
+                  [ -n "$hung" ] || continue
+                  while read -r rid ri; do [ -n "$rid" ] && ghx "$ri" run cancel "$rid" -R "${R[$ri]}" >/dev/null 2>&1 || true; done <<< "$hung"
+                  echo "slice $si of $TAG: cancelled (no progress for 7 min)"; ACTIVE=$((ACTIVE>0?ACTIVE-1:0)); sleep 5
+                else
+                  [ $(( now - dts )) -lt 90 ] && continue
+                  [ $(( now - ${LASTD[$vid-$si]:-0} )) -lt 90 ] && continue
+                fi
+                if [ "$ACTIVE" -ge "$SEGCAP" ]; then continue; fi
+                # least-loaded account
+                best=-1; bl=999999
+                for i in "${!R[@]}"; do
+                  [ "${REM[$i]:-0}" -lt 150 ] && continue   # توكن قرب يخلص: ما نزودش عليه
+                  n="${LOAD[$i]:-0}"
+                  [ "$n" -lt "$bl" ] && { bl=$n; best=$i; }
+                done
+                [ "$best" -ge 0 ] || { echo "no account with API quota left: waiting"; sleep 60; continue; }
+                len="$sl"; [ "$si" -eq $((nseg-1)) ] && len=0
+                sa=(-f id="$vid" -f tag="$TAG" -f idx="$si" -f start="$((si*sl))" -f len="$len" -f qualities="$segq" -f bitrate1080="$sbr")
+                if [ -n "$url" ]; then sa+=(-f url="$url"); elif [ -n "$job" ]; then sa+=(-f job_id="$job" -f item_id="${item:-$vid}"); fi
+                [ -n "$srcs" ] && sa+=(-f sources="$srcs"); [ -n "$ref" ] && sa+=(-f referer="$ref")
+                TRY[$vid-$si]=$(( ${TRY[$vid-$si]:-0} + 1 )); LASTD[$vid-$si]=$now
+                okd=0
+                for ((bi=0; bi<${#R[@]}; bi++)); do
+                  bi2=$(( (best + bi) % ${#R[@]} ))
+                  if ghx "$bi2" workflow run encode_seg.yml -R "${R[$bi2]}" "${sa[@]}" >/dev/null 2>&1; then
+                    ACTIVE=$((ACTIVE+1)); LOAD[$bi2]=$(( ${LOAD[$bi2]:-0} + 1 )); REM[$bi2]=$(( ${REM[$bi2]:-0} - 3 )); okd=1
+                    echo "slice $si of $TAG dispatched on #$bi2 (try ${TRY[$vid-$si]}, active $ACTIVE/$SEGCAP)"; break
+                  fi
+                done
+                [ "$okd" = 1 ] || echo "slice $si of $TAG: dispatch failed on every account"
+              done
+              echo "$TAG: $nd/$nseg slices done"
+            done <<< "$DETS"
+            [ "${ONCE:-}" = 1 ] && break
+            sleep 150
+          done
+          # more detached films may remain: chain a fresh watcher (cron is the backup)
+          if [ -n "$(gh release list -L 100 --json tagName -q '.[]|select(.tagName|startswith("det-"))|.tagName' 2>/dev/null)" ]; then gh workflow run seg_watch.yml >/dev/null 2>&1 || true; fi

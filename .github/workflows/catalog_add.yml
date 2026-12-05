@@ -1,0 +1,60 @@
+name: catalog add
+run-name: catalog add (static, no Firestore) deploy=${{ inputs.deploy }} selftest=${{ inputs.selftest }}
+on:
+  workflow_dispatch:
+    inputs:
+      deploy: { description: "deploy to Hosting", required: false, default: "true" }
+      selftest: { description: "add the synthetic test entry from tools/cat_test (never with deploy)", required: false, default: "false" }
+permissions:
+  contents: read
+concurrency:
+  group: catalog-add
+  cancel-in-progress: false
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: collect publish records (release catadd)
+        run: |
+          mkdir -p catadd
+          gh release download catadd -R "$GITHUB_REPOSITORY" -p 'catadd-*.json' -D catadd --clobber 2>/dev/null || echo "no catadd release yet"
+          if [ "${{ inputs.selftest }}" = "true" ]; then cp tools/cat_test/catadd-*.json catadd/; fi
+          ls catadd | wc -l
+      - name: build additive catalog and verify old entries are unchanged
+        run: node tools/catalog_add.mjs catadd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cat-build, path: work/cat, if-no-files-found: ignore }
+      - name: write /cat/e/<titleId>.json from the catadd records
+        run: node tools/cat_episodes_add.mjs
+      - name: repair placeholder names (name = the id) from the guard seed + TMDb, no Firestore
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: node tools/cat_fix_names.mjs
+      - name: add published titles that have media but are missing from the static index (moved.txt + live /cat, no Firestore)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          mkdir -p moved
+          gh release download moved -R "$GITHUB_REPOSITORY" -p 'moved.txt' -D moved --clobber 2>/dev/null || echo "no moved release yet"
+          node tools/cat_index_from_moved.mjs moved/moved.txt
+      - name: write /cat/k and /cat/m for every published title (static fallback, no Firestore)
+        run: python3 tools/cat_km.py
+      - name: hide any indexed title that has no key (no k = broken playback for the user)
+        run: python3 tools/cat_guard_k.py
+      - name: write /cat/app.json from config/app (every deploy carries the live release values)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: python3 tools/cat_appjson_fs.py
+      - name: deploy to Firebase Hosting (/cat/ only, no Firestore)
+        if: ${{ inputs.selftest != 'true' && inputs.deploy != 'false' }}
+        run: python3 tools/catalog_deploy.py

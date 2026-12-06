@@ -1,0 +1,91 @@
+name: catalog add
+run-name: catalog add (static, no Firestore) deploy=${{ inputs.deploy }} selftest=${{ inputs.selftest }}
+on:
+  workflow_dispatch:
+    inputs:
+      deploy: { description: "deploy to Hosting", required: false, default: "true" }
+      peek:
+        description: "title ids (comma) to print name/type/section from the static index (no Firestore)"
+        required: false
+        default: ""
+      e_repair:
+        description: "title ids (comma) whose /cat/e must be rebuilt from the existing k files, no Firestore"
+        required: false
+        default: ""
+      selftest: { description: "add the synthetic test entry from tools/cat_test (never with deploy)", required: false, default: "false" }
+permissions:
+  contents: read
+concurrency:
+  group: catalog-add
+  cancel-in-progress: false
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: collect publish records (release catadd)
+        run: |
+          mkdir -p catadd
+          gh release download catadd -R "$GITHUB_REPOSITORY" -p 'catadd-*.json' -D catadd --clobber 2>/dev/null || echo "no catadd release yet"
+          if [ "${{ inputs.selftest }}" = "true" ]; then cp tools/cat_test/catadd-*.json catadd/; fi
+          ls catadd | wc -l
+      - name: build additive catalog and verify old entries are unchanged
+        run: node tools/catalog_add.mjs catadd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cat-build, path: work/cat, if-no-files-found: ignore }
+      - name: write /cat/e/<titleId>.json from the catadd records
+        run: node tools/cat_episodes_add.mjs
+      - name: peek titles (name/type/section from the static index, no Firestore)
+        if: ${{ inputs.peek != '' }}
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_peek.mjs $(printf '%s' "${{ inputs.peek }}" | tr ',' ' ')
+      - name: rebuild /cat/e for named titles from the k files we already hold (no Firestore)
+        if: ${{ inputs.e_repair != '' }}
+        run: python3 tools/cat_e_from_k.py $(printf '%s' "${{ inputs.e_repair }}" | tr ',' ' ')
+      - name: repair placeholder names (name = the id) from the guard seed + TMDb, no Firestore
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: node tools/cat_fix_names.mjs
+      - name: correct the section of specific titles (tools/cat_sections_fix.json, verified byte-identical otherwise)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_fix_section.mjs
+      - name: add published titles that have media but are missing from the static index (moved.txt + live /cat, no Firestore)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          mkdir -p moved
+          gh release download moved -R "$GITHUB_REPOSITORY" -p 'moved.txt' -D moved --clobber 2>/dev/null || echo "no moved release yet"
+          node tools/cat_index_from_moved.mjs moved/moved.txt
+      - name: hide any indexed title whose name is still its raw id (a tile reading ak... is broken)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_guard_name.mjs
+      - name: write /cat/k and /cat/m for every published title (static fallback, no Firestore)
+        run: python3 tools/cat_km.py
+      - name: hide any indexed title that has no key (no k = broken playback for the user)
+        run: python3 tools/cat_guard_k.py
+      - name: write /cat/app.json from config/app (every deploy carries the live release values)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: python3 tools/cat_appjson_fs.py
+      - name: debug cat build (episode files present before deploy)
+        run: |
+          ls work/cat/m | wc -l; ls work/cat/m | grep -c 's01e' || true
+          for f in ak9ffc10589cs01e001 ak54bd51f8d2s01e001; do
+            [ -s "work/cat/m/$f.json" ] && echo "BUILD_HAS m/$f $(stat -c %s work/cat/m/$f.json)" || echo "BUILD_MISSING m/$f"
+            [ -s "work/cat/k/$f.json" ] && echo "BUILD_HAS k/$f $(stat -c %s work/cat/k/$f.json)" || echo "BUILD_MISSING k/$f"
+          done
+      - name: deploy to Firebase Hosting (/cat/ only, no Firestore)
+        if: ${{ inputs.selftest != 'true' && inputs.deploy != 'false' }}
+        run: python3 tools/catalog_deploy.py

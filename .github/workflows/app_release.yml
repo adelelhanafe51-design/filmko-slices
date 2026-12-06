@@ -1,0 +1,105 @@
+name: app release
+on:
+  workflow_dispatch:
+    inputs:
+      latestCode: { required: true }
+      latestName: { required: true }
+      minCode: { required: true }
+      apkUrl: { required: true }
+      apkSha256: { required: true }
+      apkSize: { required: true }
+      certSha256: { required: true }
+      notesAr: { required: true }
+      project2: { required: false, default: "" }
+      apkUrls: { required: false, default: "" }
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: self-heal (code version)
+        env:
+          SH_INPUTS: ${{ toJSON(github.event.inputs) }}
+        run: |
+          set -u
+          . tools/selfheal.sh
+          selfheal_start app_release.yml
+      - name: write config/app
+        continue-on-error: true   # كوتا الفايرستور ممكن ترد 429؛ ملفات cfg في المستودع لازم تتحرك برضه
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          P2: ${{ inputs.project2 }}
+        run: |
+          set -u
+          . tools/pjstatus.sh
+          _pjs_token || { echo "no token"; exit 1; }
+          AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          BODY=$(jq -n --arg c "${{ inputs.latestCode }}" --arg n "${{ inputs.latestName }}" \
+            --arg mc "${{ inputs.minCode }}" --arg u "${{ inputs.apkUrl }}" --arg h "${{ inputs.apkSha256 }}" \
+            --arg sz "${{ inputs.apkSize }}" --arg ct "${{ inputs.certSha256 }}" --arg nt "تحديث مهم" --arg na "${{ inputs.notesAr }}" --arg at "$AT" \
+            --arg au "${{ inputs.apkUrls }}" '{
+            fields: ({
+              latestCode:{integerValue:$c}, latestName:{stringValue:$n}, minCode:{integerValue:$mc},
+              apkUrl:{stringValue:$u}, apkSha256:{stringValue:$h}, apkSize:{integerValue:$sz},
+              certSha256:{stringValue:$ct}, notesAr:{stringValue:$nt}, notesAdminAr:{stringValue:$na}, at:{timestampValue:$at}}
+            + (if ($au|length) > 0 then {apkUrls:{arrayValue:{values: ($au|split(",")|map({stringValue:.}))}}} else {} end))}')
+          MASK="updateMask.fieldPaths=latestCode&updateMask.fieldPaths=latestName&updateMask.fieldPaths=minCode&updateMask.fieldPaths=apkUrl&updateMask.fieldPaths=apkSha256&updateMask.fieldPaths=apkSize&updateMask.fieldPaths=certSha256&updateMask.fieldPaths=notesAr&updateMask.fieldPaths=notesAdminAr&updateMask.fieldPaths=at"
+          if [ -n "${{ inputs.apkUrls }}" ]; then MASK="$MASK&updateMask.fieldPaths=apkUrls"; fi
+          for PR in "$PJS_PROJECT" "$P2"; do
+            [ -n "$PR" ] || continue
+            code=$(curl -sS -o /tmp/o.json -w '%{http_code}' -X PATCH -H "Authorization: Bearer $_PJS_TOK" -H "Content-Type: application/json" \
+              "https://firestore.googleapis.com/v1/projects/$PR/databases/(default)/documents/config/app?$MASK" -d "$BODY")
+            echo "project $PR -> $code"
+            # 429/5xx = الكوتا: مانقفش النشر. Firestore أساسي والساكن (/cat/app.json من tools/app_cfg.json) بديل،
+            # فبنكمل ونكتب الملف محليًا وcatalog_add بينشر. أي رفض حقيقي (400/403) بيفضل يوقف.
+            case "$code" in
+              200) ;;
+              429|500|502|503|504) echo "quota/transient on $PR ($code) — continuing on the static path"; echo "$code" >> /tmp/fsq.txt ;;
+              *) echo "failed on $PR"; head -c 300 /tmp/o.json; exit 1 ;;
+            esac
+          done
+      - name: keep tools/app_cfg.json in sync with this release
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          set -u
+          # /cat/app.json بيتكتب من الملف ده في كل دورة catalog_add، فلازم يتحرك مع كل إصدار
+          # وإلا الصفحة والـQR هيفضلوا على قيمة قديمة.
+          BODY=$(jq -n --arg c "${{ inputs.latestCode }}" --arg n "${{ inputs.latestName }}" \
+            --arg mc "${{ inputs.minCode }}" --arg u "${{ inputs.apkUrl }}" --arg h "${{ inputs.apkSha256 }}" \
+            --arg sz "${{ inputs.apkSize }}" --arg ct "${{ inputs.certSha256 }}" --arg nt "تحديث مهم" --arg na "${{ inputs.notesAr }}" \
+            '{cfg:{latestCode:($c|tonumber),latestName:$n,minCode:($mc|tonumber),apkUrl:$u,apkSha256:$h,apkSize:($sz|tonumber),certSha256:$ct,notesAr:$nt,notesAdminAr:$na,apkUrls:[$u]}}')
+          CUR=$(gh api "repos/$GITHUB_REPOSITORY/contents/tools/app_cfg.json" --jq .sha 2>/dev/null || echo "")
+          if [ -z "$CUR" ]; then
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/tools/app_cfg.json" -f message="release ${{ inputs.latestCode }}: app_cfg" -f content="$(printf '%s' "$BODY" | base64 -w0)" >/dev/null && echo "app_cfg created"
+          else
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/tools/app_cfg.json" -f message="release ${{ inputs.latestCode }}: app_cfg" -f content="$(printf '%s' "$BODY" | base64 -w0)" -f sha="$CUR" >/dev/null && echo "app_cfg updated"
+          fi
+          # release_cfg.json is the second source of truth: cfg_push reads it and rewrites /cat/app.json.
+          # It stayed on 149 after 150 shipped, so cfg_push kept restoring 149 over the live 150 (05:51).
+          # Both files move together from now on.
+          RCFG=$(jq -c '.cfg' <<<"$BODY")
+          RCUR=$(gh api "repos/$GITHUB_REPOSITORY/contents/tools/release_cfg.json" --jq .sha 2>/dev/null || echo "")
+          if [ -z "$RCUR" ]; then
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/tools/release_cfg.json" -f message="release ${{ inputs.latestCode }}: release_cfg" -f content="$(printf '%s' "$RCFG" | base64 -w0)" >/dev/null && echo "release_cfg created"
+          else
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/tools/release_cfg.json" -f message="release ${{ inputs.latestCode }}: release_cfg" -f content="$(printf '%s' "$RCFG" | base64 -w0)" -f sha="$RCUR" >/dev/null && echo "release_cfg updated"
+          fi
+      - name: verify the repo cfg files carry this release
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          set -eu
+          A=$(gh api "repos/$GITHUB_REPOSITORY/contents/tools/app_cfg.json" --jq .content | base64 -d | jq -r '.cfg.latestCode')
+          B=$(gh api "repos/$GITHUB_REPOSITORY/contents/tools/release_cfg.json" --jq .content | base64 -d | jq -r '.latestCode')
+          echo "app_cfg latestCode=$A release_cfg latestCode=$B expected=${{ inputs.latestCode }}"
+          [ "$A" = "${{ inputs.latestCode }}" ] && [ "$B" = "${{ inputs.latestCode }}" ] || { echo "cfg files did not move"; exit 1; }
+      - name: self-heal (retry on latest main)
+        if: failure()
+        env:
+          SH_INPUTS: ${{ toJSON(github.event.inputs) }}
+        run: |
+          set -u
+          . tools/selfheal.sh
+          selfheal_on_fail app_release.yml

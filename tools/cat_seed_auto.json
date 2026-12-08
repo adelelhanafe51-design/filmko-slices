@@ -5184,19 +5184,6 @@
 "src": "am"
 },
 {
-"id": "akd07db7e42d",
-"name": "بيت بابا",
-"year": "2026",
-"type": "series",
-"section": "ar_series",
-"tmdb": 309165,
-"poster": "https://image.tmdb.org/t/p/w500/vVBaOytNtuZHqzoOSxH2xorBEyN.jpg",
-"story": "في إطار كوميدي، وبعد تقاعده من عمله كناظر لإحدى المدارس لسنوات طويلة، يتفرغ الناظر لرعاية عائلته، لكنه يكتشف الفوضى الكبيرة والخلل الذي أصبح من الصعب إصلاحه، ليكتشف أن إدارة شؤون الأسرة أصعب بكثير من إدارة مدرسة بأكملها.",
-"qn": 1072,
-"page": "https://akwam.ss/series/6009/بيت-بابا-الموسم-الثاني",
-"src": "as"
-},
-{
 "id": "akdb60328a1a",
 "name": "سكرة الحب",
 "year": "2026",
@@ -5428,19 +5415,6 @@
 "story": "في عام 2017، قلبت عداءة غامضة يُطلق عليها اسم \"Mad Pooper\" حيًا هادئًا في كولورادو سبرينغز رأسًا على عقب بعد أن تم القبض عليها مرارًا وتكرارًا وهي تتغوط في الحديقة الأمامية لمنزل إحدى العائلات، تاركة وراءها سؤالًا ملحًا: من هو Mad Pooper؟",
 "qn": 1933,
 "page": "https://akwam.ss/series/6021/the-mad-pooper",
-"src": "fs"
-},
-{
-"id": "akb42c3bc5bf",
-"name": "En diciembre llegaban las brisas",
-"year": "2026",
-"type": "series",
-"section": "fo_series",
-"tmdb": 340516,
-"poster": "https://image.tmdb.org/t/p/w500/tczZnjpluajsheBCBdRNkk4akk2.jpg",
-"story": "هذه قصة حب: الحب بين الأصدقاء. أربع نساء من المجتمع الكولومبي الراقي يتحدين الأعراف ويكتشفن أن الرغبة هي التي تحدد مصيرهن.",
-"qn": 1944,
-"page": "https://akwam.ss/series/6019/the-december-breeze",
 "src": "fs"
 },
 {
@@ -6378,5 +6352,44 @@
 "qn": 5946,
 "page": "https://akwam.ss/series/5497/طكه",
 "src": "as"
+},
+{
+"id": "akd07db7e42d",
+"name": "بيت بابا",
+"year": "2026",
+"type": "series",
+"section": "ar_series",
+"tmdb": 309165,
+"poster": "https://image.tmdb.org/t/p/w500/vVBaOytNtuZHqzoOSxH2xorBEyN.jpg",
+"story": "في إطار كوميدي، وبعد تقاعده من عمله كناظر لإحدى المدارس لسنوات طويلة، يتفرغ الناظر لرعاية عائلته، لكنه يكتشف الفوضى الكبيرة والخلل الذي أصبح من الصعب إصلاحه، ليكتشف أن إدارة شؤون الأسرة أصعب بكثير من إدارة مدرسة بأكملها.",
+"qn": 6018,
+"page": "https://akwam.ss/series/6009/بيت-بابا-الموسم-الثاني",
+"src": "as"
+},
+{
+"id": "akb42c3bc5bf",
+"name": "En diciembre llegaban las brisas",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 340516,
+"poster": "https://image.tmdb.org/t/p/w500/tczZnjpluajsheBCBdRNkk4akk2.jpg",
+"story": "هذه قصة حب: الحب بين الأصدقاء. أربع نساء من المجتمع الكولومبي الراقي يتحدين الأعراف ويكتشفن أن الرغبة هي التي تحدد مصيرهن.",
+"qn": 6029,
+"page": "https://akwam.ss/series/6019/the-december-breeze",
+"src": "fs"
+},
+{
+"id": "ak9e4c582ca6",
+"name": "Wildwood",
+"year": "2026",
+"type": "movie",
+"section": "fo_movie",
+"tmdb": 791523,
+"poster": "https://image.tmdb.org/t/p/w500/snFM00mpNAfUzUtkdEW0uDEvXA0.jpg",
+"story": "حين تختطف أسراب الغربان شقيقها الرضيع، تندفع مراهقة عنيدة مع زميلها إلى غابة سحرية خفية على أطراف بورتلاند، ليجدا نفسيهما وسط حرب أهلية تتأجج بين جيش من الذئاب البرية وعصابة من الخارجين عن القانون.",
+"qn": 6105,
+"page": "https://akwam.ss/movie/11792/wildwood",
+"src": "fm"
 }
 ]

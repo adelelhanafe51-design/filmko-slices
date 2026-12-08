@@ -1,0 +1,107 @@
+{
+ "history": [
+  {
+   "at": "2026-12-07T07:28:53.644550Z",
+   "dry": false,
+   "repos": {
+    "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+     "releases": 181,
+     "purged": 26,
+     "kept_empty": 126,
+     "kept_other": 29,
+     "tags": [
+      "part-ak9c5f84a249s01e001",
+      "part-ak704ccc237ds01e005",
+      "part-ak52fe3f801ds01e044",
+      "part-ak52fe3f801ds01e013",
+      "part-ak52fe3f801ds01e001",
+      "part-akfae46b921b",
+      "part-akeb0f9f37b5",
+      "part-akd39db35124",
+      "part-akbb91818e76",
+      "part-akaa15680670",
+      "part-ak9f788cc042",
+      "part-ak9a9cc066a1",
+      "part-ak793f94d6ed",
+      "part-ak52fe3f801ds01e018",
+      "part-ak52fe3f801ds01e016",
+      "part-ak52fe3f801ds01e014",
+      "part-ak52fe3f801ds01e012",
+      "part-ak52fe3f801ds01e008",
+      "part-ak52fe3f801ds01e006",
+      "part-ak52fe3f801ds01e002",
+      "part-ak4f869aacd0",
+      "part-ak46fa76fca3",
+      "part-ak366a94a8cb",
+      "part-ak35b8b9c101",
+      "part-ak226e1fda9c",
+      "part-ak1420a074ae"
+     ]
+    },
+    "aaaaaaaaaaaaaana-tech/filmko-parts-mirror": {
+     "releases": 109,
+     "purged": 0,
+     "kept_empty": 0,
+     "kept_other": 109,
+     "tags": []
+    },
+    "aaaaaaaaaaaaaana-tech/filmko-slices": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "no releases"
+    },
+    "aaaaaaaaaaaaaana-tech/filmko-videos": {
+     "releases": 18,
+     "purged": 0,
+     "kept_empty": 0,
+     "kept_other": 0,
+     "tags": []
+    },
+    "adelelhanafe51-design/filmko-pipeline": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    },
+    "adelelhanafe51-design/filmko-slices": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    },
+    "adelelhanafe51-design/filmko-videos": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    },
+    "flkrun-k7q2m/filmko-pipeline": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    },
+    "flkrun-k7q2m/filmko-slices": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    },
+    "mostafaahmed-gif/filmko-pipeline": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    },
+    "mostafaahmed-gif/filmko-slices": {
+     "releases": 0,
+     "purged": 0,
+     "kept_empty": 0,
+     "error": "http 401 Bad credentials"
+    }
+   },
+   "total_purged": 26
+  }
+ ]
+}

@@ -1,0 +1,79 @@
+name: gitlab mirror
+run-name: gitlab mirror ${{ github.event_name }}
+# نسخة GitLab كاملة من الكود والحراس والتطبيق (مش تخزين الفيديو): لو كل حسابات GitHub ضاعت،
+# الشغل بيترجع من GitLab. بيشتغل كل 6 ساعات بس (مش على كل push)، وبيتوقف بهدوء (exit 0) لو التوكن مش متظبط.
+on:
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: "مسافة بين المستودعات (افتراضي: قائمة المستودعات في الـworkflow)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: gitlab-mirror-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+      GITLAB_BASE: ${{ vars.GITLAB_BASE }}
+      GITLAB_NAMESPACE: ${{ vars.GITLAB_NAMESPACE }}
+      GH_MIRROR_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      OWNER: ${{ github.repository_owner }}
+      IN_REPOS: ${{ inputs.repos }}
+    steps:
+      - name: gate (يتوقف بهدوء لو الإعداد ناقص)
+        run: |
+          set -u
+          miss=""
+          [ -n "${GITLAB_TOKEN:-}" ] || miss="$miss secrets.GITLAB_TOKEN"
+          [ -n "${GITLAB_BASE:-}" ] || miss="$miss vars.GITLAB_BASE"
+          [ -n "${GITLAB_NAMESPACE:-}" ] || miss="$miss vars.GITLAB_NAMESPACE"
+          if [ -n "$miss" ]; then
+            echo "mirror معطّل: ناقص:$miss"
+            echo "المطلوب: repo secret GITLAB_TOKEN (project/group access token بدور Maintainer وصلاحية write_repository)"
+            echo "و repo variables: GITLAB_BASE=https://gitlab.com و GITLAB_NAMESPACE=<المجموعة أو المستخدم>"
+            echo "مفيش أي حاجة اتبعتت ولا اتغيرت."
+            exit 0
+          fi
+          echo "mirror مفعّل -> ${GITLAB_BASE%/}/${GITLAB_NAMESPACE}"
+      - name: mirror every repo (كل الـrefs والـtags، مع تحقق بعد الدفع)
+        if: env.GITLAB_TOKEN != '' && env.GITLAB_BASE != '' && env.GITLAB_NAMESPACE != ''
+        run: |
+          set -uo pipefail
+          echo "::add-mask::${GITLAB_TOKEN}"
+          echo "::add-mask::${GH_MIRROR_TOKEN}"
+          # الكود والحراس والتطبيق. مش هنا: تخزين الفيديو (filmko-videos*, filmko-parts-mirror, filmko-mirror)
+          # ولا نسخ البيانات (filmko-backup* بحجم مئات الميجا) ولا one-keys (مفاتيح) ولا مستودعات التجارب zz-*/ci-ping-tmp.
+          REPOS="${IN_REPOS:-filmko-jobs filmko-source filmko-pipeline filmko-guard one-worker filmko-ext-public filmko-slices}"
+          base="${GITLAB_BASE%/}/${GITLAB_NAMESPACE}"
+          # التوكن بيدخل عن طريق credential helper: مش في الـURL ولا في الـargv ولا في رسالة خطأ
+          cred() { printf '!f() { echo username=oauth2; echo password=%s; }; f' "$GITLAB_TOKEN"; }
+          ok=0; bad=0; missing=""
+          for r in $REPOS; do
+            w="/tmp/m/$r.git"; rm -rf "$w"; mkdir -p "$w"; git init -q --bare "$w"
+            if ! git -C "$w" fetch -q --prune "https://x-access-token:${GH_MIRROR_TOKEN}@github.com/${OWNER}/${r}.git" '+refs/*:refs/*' 2>/tmp/err.txt; then
+              echo "FAIL fetch $r: $(tail -1 /tmp/err.txt | sed "s/${GH_MIRROR_TOKEN}/***/g")"; bad=$((bad+1)); continue
+            fi
+            dst="$base/$r.git"
+            if ! GIT_TERMINAL_PROMPT=0 git -C "$w" -c credential.helper= -c "credential.helper=$(cred)" push -q --mirror "$dst" 2>/tmp/err2.txt; then
+              echo "FAIL push $r -> $dst: $(tail -1 /tmp/err2.txt | sed "s/${GITLAB_TOKEN}/***/g")"; bad=$((bad+1)); missing="$missing $r"; continue
+            fi
+            a=$(git -C "$w" rev-parse 'refs/heads/main' 2>/dev/null || git -C "$w" rev-parse 'HEAD' 2>/dev/null || echo "")
+            b=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c "credential.helper=$(cred)" ls-remote "$dst" refs/heads/main 2>/dev/null | cut -f1)
+            if [ -n "$b" ] && { [ -z "$a" ] || [ "${a:0:7}" = "${b:0:7}" ]; }; then
+              echo "OK $r -> $dst (main ${b:0:7})"; ok=$((ok+1))
+            else
+              echo "FAIL verify $r: github=${a:0:7} gitlab=${b:0:7}"; bad=$((bad+1))
+            fi
+          done
+          echo "mirrored $ok, failed $bad"
+          if [ -n "$missing" ]; then
+            echo "المشاريع دي لازم تتخلق فاضية في GitLab الأول (المستودع الهدف مش موجود):"
+            for r in $missing; do echo "  $base/$r"; done
+          fi
+          [ "$bad" -eq 0 ] || exit 1

@@ -1,0 +1,134 @@
+{
+ "at": "2026-12-08T08:26:04.980859+00:00",
+ "v30": 14,
+ "v60": 54,
+ "rate_per_hour": 54,
+ "stalled": false,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48013179869,
+   "name": "fetch ak8b414a0f9es01e014",
+   "age": 41,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48013039068,
+   "name": "fetch ak8b414a0f9es01e012",
+   "age": 42,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48013031163,
+   "name": "fetch ak8b414a0f9es01e010",
+   "age": 43,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48012835607,
+   "name": "fetch ak8b414a0f9es01e008",
+   "age": 44,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48012777924,
+   "name": "fetch ak8b414a0f9es01e004",
+   "age": 44,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48012739056,
+   "name": "fetch ak8b414a0f9es01e002",
+   "age": 45,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48012654337,
+   "name": "fetch ak22f761fa6fs01e013",
+   "age": 45,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48012561764,
+   "name": "fetch akb934fec7eas01e011",
+   "age": 46,
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48012518215,
+   "name": "fetch akb934fec7eas01e009",
+   "age": 46,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48014716549,
+   "name": "fetch ak1cd6fc7ca9",
+   "age": 31,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48014527206,
+   "name": "fetch ak0efebd2065",
+   "age": 32,
+   "code": 202
+  }
+ ],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 11,
+   "queued": 86,
+   "pending": 32,
+   "oldest": {
+    "run": 48010337520,
+    "name": "fetch batch manual",
+    "age": 61
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "ahmedsalahes-byte/filmko-pipeline": {
+   "in_progress": 12,
+   "queued": 11,
+   "pending": 2,
+   "oldest": {
+    "run": 48014527206,
+    "name": "fetch ak0efebd2065",
+    "age": 32
+   }
+  },
+  "ahmedsalahes-byte/filmko-videos": {
+   "in_progress": 3,
+   "queued": 28,
+   "pending": 7,
+   "oldest": {
+    "run": 48014777531,
+    "name": "publish-ext ak61167214ads01e001 (move to external storage, then clean GitHub)",
+    "age": 30
+   }
+  }
+ }
+}

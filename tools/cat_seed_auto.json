@@ -6354,19 +6354,6 @@
 "src": "as"
 },
 {
-"id": "akd07db7e42d",
-"name": "بيت بابا",
-"year": "2026",
-"type": "series",
-"section": "ar_series",
-"tmdb": 309165,
-"poster": "https://image.tmdb.org/t/p/w500/vVBaOytNtuZHqzoOSxH2xorBEyN.jpg",
-"story": "في إطار كوميدي، وبعد تقاعده من عمله كناظر لإحدى المدارس لسنوات طويلة، يتفرغ الناظر لرعاية عائلته، لكنه يكتشف الفوضى الكبيرة والخلل الذي أصبح من الصعب إصلاحه، ليكتشف أن إدارة شؤون الأسرة أصعب بكثير من إدارة مدرسة بأكملها.",
-"qn": 6018,
-"page": "https://akwam.ss/series/6009/بيت-بابا-الموسم-الثاني",
-"src": "as"
-},
-{
 "id": "akb42c3bc5bf",
 "name": "En diciembre llegaban las brisas",
 "year": "2026",
@@ -6391,5 +6378,18 @@
 "qn": 6105,
 "page": "https://akwam.ss/movie/11792/wildwood",
 "src": "fm"
+},
+{
+"id": "akd07db7e42d",
+"name": "بيت بابا",
+"year": "2026",
+"type": "series",
+"section": "ar_series",
+"tmdb": 309165,
+"poster": "https://image.tmdb.org/t/p/w500/vVBaOytNtuZHqzoOSxH2xorBEyN.jpg",
+"story": "في إطار كوميدي، وبعد تقاعده من عمله كناظر لإحدى المدارس لسنوات طويلة، يتفرغ الناظر لرعاية عائلته، لكنه يكتشف الفوضى الكبيرة والخلل الذي أصبح من الصعب إصلاحه، ليكتشف أن إدارة شؤون الأسرة أصعب بكثير من إدارة مدرسة بأكملها.",
+"qn": 6177,
+"page": "https://akwam.ss/series/6009/بيت-بابا-الموسم-الثاني",
+"src": "as"
 }
 ]

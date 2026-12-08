@@ -1,0 +1,75 @@
+name: encode-q
+run-name: encode-q ${{ inputs.id }} ${{ inputs.quality }}
+# One quality per runner: fetch.yml dispatches one of these per small quality (144/240/360/480)
+# instead of one decode pass for all four, then collects them from the temporary release part-<id>.
+# Nothing here publishes: it only produces <id>-<quality>.mp4 and done-<quality>.txt in that release.
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: video id
+        required: true
+      quality:
+        description: "one of 144,240,360,480"
+        required: true
+      url:
+        description: direct video link
+        required: true
+      referer:
+        description: Referer header (optional)
+        required: false
+      sources:
+        description: extra mirror URLs, one per line (optional)
+        required: false
+permissions:
+  contents: write
+concurrency:
+  group: encode-q-${{ inputs.id }}-${{ inputs.quality }}-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  q:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      URL: ${{ inputs.url }}
+      VID: ${{ inputs.id }}
+      Q: ${{ inputs.quality }}
+      REFERER: ${{ inputs.referer }}
+      SOURCES: ${{ inputs.sources }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: encode one quality
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$Q" in 144|240|360|480) ;; *) echo "bad quality"; exit 1 ;; esac
+          printf '%s' "$VID" | grep -Eq '^[a-z0-9]+$' || { echo "bad id"; exit 1; }
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq ffmpeg aria2 >/dev/null
+          mkdir -p work; SRC=work/src.bin
+          . tools/dl.sh
+          got=0
+          for attempt in 1 2 3; do
+            if dl_get_video "$SRC" "${REFERER:-}" "$URL" ${SOURCES:+"$SOURCES"}; then got=1; break; fi
+            echo "attempt $attempt: no playable video, retrying with a fresh link"; sleep 5
+          done
+          [ "$got" = 1 ] || { echo "download failed"; exit 1; }
+          DUR="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$SRC" | head -n1 | cut -d. -f1)"; DUR="${DUR:-0}"
+          [ "$DUR" -gt 0 ] || { echo "no duration"; exit 1; }
+          case "$Q" in 144) W=256 ;; 240) W=426 ;; 360) W=640 ;; 480) W=854 ;; esac
+          case "$Q" in 144) CAP=120000 ;; 240) CAP=220000 ;; 360) CAP=400000 ;; 480) CAP=700000 ;; esac
+          OUT="work/$VID-$Q.mp4"
+          echo "T_Q_START $(date -u +%H:%M:%S) q=$Q w=$W cap=$CAP dur=$DUR"
+          ffmpeg -nostdin -loglevel error -y -i "$SRC" -vf "scale=$W:-2" -c:v libx264 -preset veryfast -crf 23 \
+            -maxrate "$CAP" -bufsize "$((CAP*2))" -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "$OUT"
+          D="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT" | head -n1 | cut -d. -f1)"; D="${D:-0}"
+          [ $(( (D - DUR) * (D - DUR) * 2500 )) -le $(( DUR * DUR )) ] || { echo "duration mismatch $D vs $DUR"; exit 1; }
+          S="$(stat -c %s "$OUT")"
+          echo "T_Q_DONE $(date -u +%H:%M:%S) q=$Q bytes=$S"
+          TAG="part-$VID"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" -t "$TAG" -n "temporary: parallel quality encodes" >/dev/null
+          gh release upload "$TAG" "$OUT" --clobber
+          printf 'ok %s\n' "$S" > "work/done-$Q.txt"
+          gh release upload "$TAG" "work/done-$Q.txt" --clobber
+          echo "uploaded q=$Q"

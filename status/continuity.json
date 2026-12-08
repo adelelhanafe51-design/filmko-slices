@@ -1,0 +1,110 @@
+{
+ "at": "2026-12-08T09:47:37.471067+00:00",
+ "v30": 6,
+ "v60": 11,
+ "rate_per_hour": 11,
+ "stalled": false,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48027889245,
+   "name": "fetch ak5232fd07c0",
+   "age": 30,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48027811842,
+   "name": "fetch ak4813782648",
+   "age": 30,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48027769021,
+   "name": "fetch ak471eb73347",
+   "age": 30,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48027726270,
+   "name": "fetch ak44ad071690",
+   "age": 31,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48020272714,
+   "name": "fetch ak0efebd2065",
+   "age": 76,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 48020084208,
+   "name": "fetch ak1cd6fc7ca9",
+   "age": 77,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-videos",
+   "run": 48027550797,
+   "name": "fetch ak14a2cd960ds01e004",
+   "age": 32,
+   "code": 202
+  }
+ ],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 15,
+   "queued": 46,
+   "pending": 13,
+   "oldest": {
+    "run": 48017673840,
+    "name": "publish-ext ak4b86dfdac0 (move to external storage, then clean GitHub)",
+    "age": 93
+   }
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 13,
+   "queued": 37,
+   "pending": 2,
+   "oldest": {
+    "run": 48028530935,
+    "name": "fetch ak8b414a0f9es01e022",
+    "age": 26
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "ahmedsalahes-byte/filmko-pipeline": {
+   "in_progress": 7,
+   "queued": 17,
+   "pending": 1,
+   "oldest": {
+    "run": 48020084208,
+    "name": "fetch ak1cd6fc7ca9",
+    "age": 77
+   }
+  },
+  "ahmedsalahes-byte/filmko-videos": {
+   "in_progress": 11,
+   "queued": 38,
+   "pending": 15,
+   "oldest": {
+    "run": 48017247355,
+    "name": "publish-ext akf9134da3a0 (move to external storage, then clean GitHub)",
+    "age": 96
+   }
+  }
+ }
+}

@@ -1,0 +1,37 @@
+name: pass check
+run-name: pass check (which secret opens the live backup archive - names only)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TOK: ${{ secrets.FLEET_TOKEN_ADELEL }}
+      ADMIN: ${{ secrets.GH_PAT }}
+      TARGET: adelelhanafe51-design/filmko-backup
+      C_BACKUP: ${{ secrets.BACKUP_PASSPHRASE }}
+      C_PACK: ${{ secrets.PACK_PASS }}
+      C_KS: ${{ secrets.KS_PASS }}
+      C_SEAL: ${{ secrets.SEAL_KEY }}
+      C_ENC: ${{ secrets.ENC_KEY_B64 }}
+      C_CF: ${{ secrets.CF_API_TOKEN }}
+      C_HF: ${{ secrets.HF_TOKEN }}
+      C_TMDB: ${{ secrets.TMDB_KEY }}
+      C_CAT: ${{ secrets.CAT_PASS }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: newest archive, then try every candidate
+        run: |
+          set -u
+          SRC="aaaaaaaaaaaaaana-tech/filmko-backup"
+          list=$(curl -s -H "Authorization: Bearer $ADMIN" "https://api.github.com/repos/$SRC/contents/backups")
+          echo "$list" | jq -r '.[]?|select(.name|endswith(".enc"))|.name' | sort | tail -3
+          name=$(echo "$list" | jq -r '.[]?|select(.name|endswith(".enc"))|.name' | sort | tail -1)
+          echo "newest archive: ${name:-none}"
+          [ -n "${name:-}" ] || { echo "no archive in that repo"; exit 0; }
+          curl -sL -H "Authorization: Bearer $ADMIN" "https://raw.githubusercontent.com/$SRC/main/backups/$name" -o /tmp/a.enc
+          echo "bytes: $(stat -c %s /tmp/a.enc)"
+          node tools/try_pass.js /tmp/a.enc

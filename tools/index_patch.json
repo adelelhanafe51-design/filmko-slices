@@ -1,0 +1,6 @@
+[
+[
+"await fetch(HERE + \"cat/qn.json?x=\" + Date.now()",
+"await fetch(location.origin + \"/cat/qn.json?x=\" + Date.now()"
+]
+]

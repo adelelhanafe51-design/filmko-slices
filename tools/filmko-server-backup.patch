@@ -1,0 +1,172 @@
+From 954bdb821c2f3a58b74053d8b92ee29aaca5772c Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Tue, 8 Dec 2026 03:51:06 +0200
+Subject: [PATCH 1/3] panel: server backup button (sealed passphrase to the
+ repo) and the pilot workflow carries the item instead of the device
+
+---
+ app/src/main/java/com/filmko/app/AutoPilot.kt |  4 +-
+ app/src/main/java/com/filmko/app/BackupTab.kt |  8 +++
+ .../main/java/com/filmko/app/ServerBackup.kt  | 65 +++++++++++++++++++
+ 3 files changed, 76 insertions(+), 1 deletion(-)
+ create mode 100644 app/src/main/java/com/filmko/app/ServerBackup.kt
+
+diff --git a/app/src/main/java/com/filmko/app/AutoPilot.kt b/app/src/main/java/com/filmko/app/AutoPilot.kt
+index ac143cf..f27af79 100644
+--- a/app/src/main/java/com/filmko/app/AutoPilot.kt
++++ b/app/src/main/java/com/filmko/app/AutoPilot.kt
+@@ -518,7 +518,9 @@ object AutoPilot {
+         }
+         val job = find(jid) ?: return
+         val label = if (job.type == "series") "${job.query} م${it.season} ح${it.number}" else job.query
+-        val r = VidLink.send(it.id, it.src, label)
++        // الشغل بقى على GitHub: البانل بتبعت العنصر نفسه كـinputs لوركفلو الطيار،
++        // فالطلب بيكمل والتليفون مقفول. نفس معالجة النتيجة زي الأول.
++        val r = ServerBackup.pilot(it.id, it.src, label, job.type, job.section)
+         when {
+             r == "ok" || r == "exists" -> {
+                 mutItem(jid, it.id) { x -> x.copy(state = "sent", err = "") }
+diff --git a/app/src/main/java/com/filmko/app/BackupTab.kt b/app/src/main/java/com/filmko/app/BackupTab.kt
+index fdb858a..2267613 100644
+--- a/app/src/main/java/com/filmko/app/BackupTab.kt
++++ b/app/src/main/java/com/filmko/app/BackupTab.kt
+@@ -70,6 +70,14 @@ fun BackupTab() {
+             if (pw.length < 8) msg = "✗ كلمة السر لازم 8 حروف على الأقل" else { Vault.setPass(pw); msg = "✓ اتحفظت على الجهاز. اكتبها في ورقة عندك: من غيرها النسخ مش بتتفتح" }
+         }) { Text("حفظ كلمة السر") }
+         Text(if (passTick >= 0 && Vault.savedPass() != null) "✓ كلمة السر محفوظة (على الجهاز ونسخة في السحابة للأدمن بس)" else "⚠ لسه ما حطيتش كلمة سر", fontSize = 12.sp, color = C.Muted)
++        // النسخ على السيرفر: كلمة السر بتتختم وتتحفظ في المستودع، والوركفلو بيفك ختمها وقت التشغيل.
++        // مفيش سر في الشات ومفيش لينك — زرار واحد ونتيجته بتظهر تحته.
++        OutlinedButton(enabled = !busy, onClick = {
++            val p = if (pw.isNotBlank()) pw else String(CloudBackup.savedPass() ?: CharArray(0))
++            if (p.length < 8) msg = "✗ اكتب كلمة السر (8 حروف على الأقل) الأول"
++            else scope.launch { busy = true; msg = "بجهّز…"; msg = ServerBackup.enable(p); busy = false }
++        }) { Text("فعّل الباك أب على السيرفر") }
++        Text("بياخد كلمة السر من الجهاز ويحطها مختومة في مستودع الشغل، فالنسخة تتاخد من GitHub والتليفون مقفول.", fontSize = 11.sp, color = C.Muted)
+ 
+         Text("2) أماكن الحفظ (حسابات GitHub بتاعتك)", fontWeight = FontWeight.Bold)
+         Text("كل مكان = توكن GitHub (صلاحية repo) + اسم مستودع خاص (user/اسم) أو سيبه فاضي ويتعمل تلقائي باسم filmko-backup. فيه نسخة من الأماكن دي على الجهاز، فالاستعادة تشتغل حتى لو قاعدة البيانات ضاعت.", color = C.Muted, fontSize = 12.sp)
+diff --git a/app/src/main/java/com/filmko/app/ServerBackup.kt b/app/src/main/java/com/filmko/app/ServerBackup.kt
+new file mode 100644
+index 0000000..ef1dfc7
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/ServerBackup.kt
+@@ -0,0 +1,65 @@
++package com.filmko.app
++
++import android.util.Base64
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.json.JSONObject
++
++/**
++ * تفعيل النسخ الاحتياطي على السيرفر من غير أي سر في الشات ولا لينك:
++ * كلمة السر اللي على الجهاز بتتختم بمفتاح الختم (SEAL_KEY) وبتتحفظ كملف واحد في مستودع المهام،
++ * والوركفلو بيفك ختمه وقت التشغيل ويستخدمه كـBACKUP_PASSPHRASE. مفيش كلمة سر مكشوفة في أي مكان:
++ * الملف مختوم، ومفتاحه سر في نفس المستودع.
++ */
++object ServerBackup {
++    const val REPO = "aaaaaaaaaaaaaana-tech/filmko-jobs"
++    private const val PATH = "tools/bkpass.sealed"
++    private const val AAD = "bkpass"
++
++    private fun token(): String =
++        PoolRows.legacyTokens().firstOrNull { it.kind == PoolRows.GH && it.token.isNotBlank() }?.token.orEmpty()
++            .ifBlank { VidLink.cfg().key.trim() }
++
++    private fun hdr(t: String) = mapOf("Authorization" to "Bearer $t", "Accept" to "application/vnd.github+json")
++
++    suspend fun enable(pass: String): String = withContext(Dispatchers.IO) {
++        if (pass.length < 8) return@withContext "✗ كلمة السر لازم 8 حروف على الأقل"
++        val t = token()
++        if (t.isBlank()) return@withContext "✗ مفيش توكن GitHub محفوظ — أضف توكن من تاب المكن الأول"
++        val sealed = Seal.seal(AAD, mapOf("p" to pass)) ?: return@withContext "✗ مفتاح الختم مش موجود في نسخة التطبيق دي"
++        val body = JSONObject()
++            .put("message", "backup: enable the server backup (sealed passphrase)")
++            .put("content", Base64.encodeToString(sealed.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
++        val api = "https://api.github.com/repos/$REPO/contents/$PATH"
++        val cur = Http.call("GET", api, hdr(t))
++        if (cur.code == 200) {
++            val sha = try { JSONObject(cur.body).optString("sha") } catch (_: Exception) { "" }
++            if (sha.isNotBlank()) body.put("sha", sha)
++        }
++        val r = Http.call("PUT", api, hdr(t), body.toString())
++        when {
++            r.code in 200..299 -> "✓ اتفتح على السيرفر. النسخة بقت تتاخد من GitHub من غير التطبيق."
++            r.code == 401 || r.code == 403 -> "✗ التوكن مالوش صلاحية كتابة على المستودع (${r.code})"
++            r.code == -1 -> "✗ مفيش اتصال بالإنترنت"
++            else -> "✗ GitHub رد ${r.code}"
++        }
++    }
++
++    /** إرسال عنصر المهام لوركفلو الطيار: الشغل بيحصل على GitHub، مش على الجهاز */
++    suspend fun pilot(id: String, src: String, name: String, type: String, section: String): String =
++        withContext(Dispatchers.IO) {
++            val t = token()
++            if (t.isBlank()) return@withContext "✗ مفيش توكن GitHub محفوظ"
++            val inputs = JSONObject()
++                .put("id", id).put("url", src).put("name", name)
++                .put("type", type).put("section", section).put("wait_min", "10")
++            val body = JSONObject().put("ref", "main").put("inputs", inputs).toString()
++            val r = Http.call("POST", "https://api.github.com/repos/$REPO/actions/workflows/pilot.yml/dispatches", hdr(t), body)
++            when {
++                r.code == 204 -> "ok"
++                r.code == -1 -> "offline"
++                r.code in listOf(401, 403, 404) -> "auth"
++                else -> "err:GitHub (${r.code})"
++            }
++        }
++}
+-- 
+2.34.1
+
+From 3b32df66caaf226f2ad7f9a53e2546fccf783029 Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Tue, 8 Dec 2026 03:53:32 +0200
+Subject: [PATCH 2/3] fix: the device passphrase lives on Vault, not
+ CloudBackup
+
+---
+ app/src/main/java/com/filmko/app/BackupTab.kt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/com/filmko/app/BackupTab.kt b/app/src/main/java/com/filmko/app/BackupTab.kt
+index 2267613..23e66c0 100644
+--- a/app/src/main/java/com/filmko/app/BackupTab.kt
++++ b/app/src/main/java/com/filmko/app/BackupTab.kt
+@@ -73,7 +73,7 @@ fun BackupTab() {
+         // النسخ على السيرفر: كلمة السر بتتختم وتتحفظ في المستودع، والوركفلو بيفك ختمها وقت التشغيل.
+         // مفيش سر في الشات ومفيش لينك — زرار واحد ونتيجته بتظهر تحته.
+         OutlinedButton(enabled = !busy, onClick = {
+-            val p = if (pw.isNotBlank()) pw else String(CloudBackup.savedPass() ?: CharArray(0))
++            val p = if (pw.isNotBlank()) pw else String(Vault.savedPass() ?: CharArray(0))
+             if (p.length < 8) msg = "✗ اكتب كلمة السر (8 حروف على الأقل) الأول"
+             else scope.launch { busy = true; msg = "بجهّز…"; msg = ServerBackup.enable(p); busy = false }
+         }) { Text("فعّل الباك أب على السيرفر") }
+-- 
+2.34.1
+
+From bd5994c73f8aca1207b7b934a63060c2ff39164b Mon Sep 17 00:00:00 2001
+From: a <a@b>
+Date: Tue, 8 Dec 2026 03:55:43 +0200
+Subject: [PATCH 3/3] fix: legacyTokens is suspend
+
+---
+ app/src/main/java/com/filmko/app/ServerBackup.kt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/com/filmko/app/ServerBackup.kt b/app/src/main/java/com/filmko/app/ServerBackup.kt
+index ef1dfc7..46be4ef 100644
+--- a/app/src/main/java/com/filmko/app/ServerBackup.kt
++++ b/app/src/main/java/com/filmko/app/ServerBackup.kt
+@@ -16,7 +16,7 @@ object ServerBackup {
+     private const val PATH = "tools/bkpass.sealed"
+     private const val AAD = "bkpass"
+ 
+-    private fun token(): String =
++    private suspend fun token(): String =
+         PoolRows.legacyTokens().firstOrNull { it.kind == PoolRows.GH && it.token.isNotBlank() }?.token.orEmpty()
+             .ifBlank { VidLink.cfg().key.trim() }
+ 
+-- 
+2.34.1
+

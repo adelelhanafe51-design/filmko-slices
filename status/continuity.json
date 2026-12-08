@@ -1,0 +1,56 @@
+{
+ "at": "2026-12-08T10:27:21.532159+00:00",
+ "v30": 3,
+ "v60": 4,
+ "rate_per_hour": 4,
+ "stalled": true,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 2,
+   "queued": 34,
+   "pending": 0,
+   "oldest": {
+    "run": 48036938521,
+    "name": "fetch ak8b414a0f9es01e016",
+    "age": 16
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "ahmedsalahes-byte/filmko-pipeline": {
+   "in_progress": 3,
+   "queued": 9,
+   "pending": 0,
+   "oldest": {
+    "run": 48037031659,
+    "name": "fetch ak69fb53e998",
+    "age": 16
+   }
+  },
+  "ahmedsalahes-byte/filmko-videos": {
+   "in_progress": 11,
+   "queued": 37,
+   "pending": 14,
+   "oldest": {
+    "run": 48017242778,
+    "name": "publish-ext akeb2ac9e1af (move to external storage, then clean GitHub)",
+    "age": 135
+   }
+  }
+ }
+}

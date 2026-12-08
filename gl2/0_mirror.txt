@@ -1,0 +1,106 @@
+﻿2026-12-07T06:50:29.8984847Z Current runner version: '2.338.2'
+2026-12-07T06:50:29.9004977Z ##[group]Runner Image Provisioner
+2026-12-07T06:50:29.9005707Z Hosted Compute Agent
+2026-12-07T06:50:29.9006143Z Version: 20261111.635
+2026-12-07T06:50:29.9006615Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-07T06:50:29.9007215Z Build Date: 2026-11-11T01:49:01Z
+2026-12-07T06:50:29.9007724Z Worker ID: {acfa84cb-a376-490a-939f-b4f5471f3637}
+2026-12-07T06:50:29.9008615Z Region: us-west-2
+2026-12-07T06:50:29.9009030Z Cloud: AWS
+2026-12-07T06:50:29.9009480Z ##[endgroup]
+2026-12-07T06:50:29.9010711Z ##[group]Operating System
+2026-12-07T06:50:29.9011161Z Ubuntu
+2026-12-07T06:50:29.9011585Z 26.04.1
+2026-12-07T06:50:29.9011973Z LTS
+2026-12-07T06:50:29.9012405Z ##[endgroup]
+2026-12-07T06:50:29.9012820Z ##[group]Runner Image
+2026-12-07T06:50:29.9013264Z Image: ubuntu-26.04
+2026-12-07T06:50:29.9013707Z Version: 20261129.15.1
+2026-12-07T06:50:29.9014652Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-07T06:50:29.9015803Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-07T06:50:29.9016524Z ##[endgroup]
+2026-12-07T06:50:29.9017335Z ##[group]GITHUB_TOKEN Permissions
+2026-12-07T06:50:29.9019529Z Contents: read
+2026-12-07T06:50:29.9019979Z Metadata: read
+2026-12-07T06:50:29.9020406Z ##[endgroup]
+2026-12-07T06:50:29.9022057Z Secret source: Actions
+2026-12-07T06:50:29.9022913Z Cache mode: write
+2026-12-07T06:50:29.9023557Z Prepare workflow directory
+2026-12-07T06:50:29.9392671Z Prepare all required actions
+2026-12-07T06:50:29.9453623Z Complete job name: mirror
+2026-12-07T06:50:30.0120408Z ##[group]Run set -u
+2026-12-07T06:50:30.0121090Z [36;1mset -u[0m
+2026-12-07T06:50:30.0121494Z [36;1mmiss=""[0m
+2026-12-07T06:50:30.0122147Z [36;1m[ -n "${GITLAB_TOKEN:-}" ] || miss="$miss secrets.GITLAB_TOKEN"[0m
+2026-12-07T06:50:30.0122845Z [36;1m[ -n "${GITLAB_BASE:-}" ] || miss="$miss vars.GITLAB_BASE"[0m
+2026-12-07T06:50:30.0123570Z [36;1m[ -n "${GITLAB_NAMESPACE:-}" ] || miss="$miss vars.GITLAB_NAMESPACE"[0m
+2026-12-07T06:50:30.0124229Z [36;1mif [ -n "$miss" ]; then[0m
+2026-12-07T06:50:30.0124716Z [36;1m  echo "mirror معطّل: ناقص:$miss"[0m
+2026-12-07T06:50:30.0125526Z [36;1m  echo "المطلوب: repo secret GITLAB_TOKEN (project/group access token بدور Maintainer وصلاحية write_repository)"[0m
+2026-12-07T06:50:30.0126606Z [36;1m  echo "و repo variables: GITLAB_BASE=https://gitlab.com و GITLAB_NAMESPACE=<المجموعة أو المستخدم>"[0m
+2026-12-07T06:50:30.0127389Z [36;1m  echo "مفيش أي حاجة اتبعتت ولا اتغيرت."[0m
+2026-12-07T06:50:30.0128164Z [36;1m  exit 0[0m
+2026-12-07T06:50:30.0128646Z [36;1mfi[0m
+2026-12-07T06:50:30.0129214Z [36;1mecho "mirror مفعّل -> ${GITLAB_BASE%/}/${GITLAB_NAMESPACE}"[0m
+2026-12-07T06:50:31.1342471Z shell: /usr/bin/bash -e {0}
+2026-12-07T06:50:31.1343420Z env:
+2026-12-07T06:50:31.1344470Z   GITLAB_TOKEN: ***
+2026-12-07T06:50:31.1344997Z   GITLAB_BASE: https://gitlab.com
+2026-12-07T06:50:31.1345572Z   GITLAB_NAMESPACE: filmko-group
+2026-12-07T06:50:31.1346332Z   GH_MIRROR_TOKEN: ***
+2026-12-07T06:50:31.1346821Z   OWNER: aaaaaaaaaaaaaana-tech
+2026-12-07T06:50:31.1347384Z   IN_REPOS: 
+2026-12-07T06:50:31.1348018Z ##[endgroup]
+2026-12-07T06:50:31.1972517Z mirror مفعّل -> https://gitlab.com/filmko-group
+2026-12-07T06:50:31.2095028Z ##[group]Run set -uo pipefail
+2026-12-07T06:50:31.2095675Z [36;1mset -uo pipefail[0m
+2026-12-07T06:50:31.2096207Z [36;1mecho "::add-mask::${GITLAB_TOKEN}"[0m
+2026-12-07T06:50:31.2096820Z [36;1mecho "::add-mask::${GH_MIRROR_TOKEN}"[0m
+2026-12-07T06:50:31.2097666Z [36;1m# الكود والحراس والتطبيق. مش هنا: تخزين الفيديو (filmko-videos*, filmko-parts-mirror, filmko-mirror)[0m
+2026-12-07T06:50:31.2098982Z [36;1m# ولا نسخ البيانات (filmko-backup* بحجم مئات الميجا) ولا one-keys (مفاتيح) ولا مستودعات التجارب zz-*/ci-ping-tmp.[0m
+2026-12-07T06:50:31.2100204Z [36;1mREPOS="${IN_REPOS:-filmko-jobs filmko-source filmko-pipeline filmko-guard one-worker filmko-ext-public filmko-slices}"[0m
+2026-12-07T06:50:31.2101417Z [36;1mbase="${GITLAB_BASE%/}/${GITLAB_NAMESPACE}"[0m
+2026-12-07T06:50:31.2102307Z [36;1m# التوكن بيدخل عن طريق credential helper: مش في الـURL ولا في الـargv ولا في رسالة خطأ[0m
+2026-12-07T06:50:31.2103511Z [36;1mcred() { printf '!f() { echo username=oauth2; echo ***; }; f' "$GITLAB_TOKEN"; }[0m
+2026-12-07T06:50:31.2104277Z [36;1mok=0; bad=0; missing=""[0m
+2026-12-07T06:50:31.2104801Z [36;1mfor r in $REPOS; do[0m
+2026-12-07T06:50:31.2105480Z [36;1m  w="/tmp/m/$r.git"; rm -rf "$w"; mkdir -p "$w"; git init -q --bare "$w"[0m
+2026-12-07T06:50:31.2106631Z [36;1m  if ! git -C "$w" fetch -q --prune "https://x-access-token:${GH_MIRROR_TOKEN}@github.com/${OWNER}/${r}.git" '+refs/*:refs/*' 2>/tmp/err.txt; then[0m
+2026-12-07T06:50:31.2108411Z [36;1m    echo "FAIL fetch $r: $(tail -1 /tmp/err.txt | sed "s/${GH_MIRROR_TOKEN}/***/g")"; bad=$((bad+1)); continue[0m
+2026-12-07T06:50:31.2109319Z [36;1m  fi[0m
+2026-12-07T06:50:31.2109752Z [36;1m  dst="$base/$r.git"[0m
+2026-12-07T06:50:31.2110768Z [36;1m  if ! GIT_TERMINAL_PROMPT=0 git -C "$w" -c credential.helper= -c "credential.helper=$(cred)" push -q --mirror "$dst" 2>/tmp/err2.txt; then[0m
+2026-12-07T06:50:31.2112179Z [36;1m    echo "FAIL push $r -> $dst: $(tail -1 /tmp/err2.txt | sed "s/${GITLAB_TOKEN}/***/g")"; bad=$((bad+1)); missing="$missing $r"; continue[0m
+2026-12-07T06:50:31.2113111Z [36;1m  fi[0m
+2026-12-07T06:50:31.2113868Z [36;1m  a=$(git -C "$w" rev-parse 'refs/heads/main' 2>/dev/null || git -C "$w" rev-parse 'HEAD' 2>/dev/null || echo "")[0m
+2026-12-07T06:50:31.2115213Z [36;1m  b=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c "credential.helper=$(cred)" ls-remote "$dst" refs/heads/main 2>/dev/null | cut -f1)[0m
+2026-12-07T06:50:31.2116363Z [36;1m  if [ -n "$b" ] && { [ -z "$a" ] || [ "${a:0:7}" = "${b:0:7}" ]; }; then[0m
+2026-12-07T06:50:31.2117085Z [36;1m    echo "OK $r -> $dst (main ${b:0:7})"; ok=$((ok+1))[0m
+2026-12-07T06:50:31.2117727Z [36;1m  else[0m
+2026-12-07T06:50:31.2118502Z [36;1m    echo "FAIL verify $r: github=${a:0:7} gitlab=${b:0:7}"; bad=$((bad+1))[0m
+2026-12-07T06:50:31.2119198Z [36;1m  fi[0m
+2026-12-07T06:50:31.2119628Z [36;1mdone[0m
+2026-12-07T06:50:31.2120092Z [36;1mecho "mirrored $ok, failed $bad"[0m
+2026-12-07T06:50:31.2120687Z [36;1mif [ -n "$missing" ]; then[0m
+2026-12-07T06:50:31.2121338Z [36;1m  echo "المشاريع دي لازم تتخلق فاضية في GitLab الأول (المستودع الهدف مش موجود):"[0m
+2026-12-07T06:50:31.2122068Z [36;1m  for r in $missing; do echo "  $base/$r"; done[0m
+2026-12-07T06:50:31.2122694Z [36;1mfi[0m
+2026-12-07T06:50:31.2123112Z [36;1m[ "$bad" -eq 0 ] || exit 1[0m
+2026-12-07T06:50:31.2141544Z shell: /usr/bin/bash -e {0}
+2026-12-07T06:50:31.2142254Z env:
+2026-12-07T06:50:31.2143050Z   GITLAB_TOKEN: ***
+2026-12-07T06:50:31.2143572Z   GITLAB_BASE: https://gitlab.com
+2026-12-07T06:50:31.2144116Z   GITLAB_NAMESPACE: filmko-group
+2026-12-07T06:50:31.2144770Z   GH_MIRROR_TOKEN: ***
+2026-12-07T06:50:31.2145322Z   OWNER: aaaaaaaaaaaaaana-tech
+2026-12-07T06:50:31.2145846Z   IN_REPOS: 
+2026-12-07T06:50:31.2146288Z ##[endgroup]
+2026-12-07T06:50:34.7380390Z OK filmko-jobs -> https://gitlab.com/filmko-group/filmko-jobs.git (main 59f0f84)
+2026-12-07T06:50:38.0466477Z OK filmko-source -> https://gitlab.com/filmko-group/filmko-source.git (main 4f146a2)
+2026-12-07T06:50:39.6014221Z OK filmko-pipeline -> https://gitlab.com/filmko-group/filmko-pipeline.git (main 8c12b49)
+2026-12-07T06:50:41.2344880Z OK filmko-guard -> https://gitlab.com/filmko-group/filmko-guard.git (main e89a6fd)
+2026-12-07T06:50:42.8139446Z OK one-worker -> https://gitlab.com/filmko-group/one-worker.git (main aff7d38)
+2026-12-07T06:50:44.3340252Z OK filmko-ext-public -> https://gitlab.com/filmko-group/filmko-ext-public.git (main 596da79)
+2026-12-07T06:50:45.9002590Z OK filmko-slices -> https://gitlab.com/filmko-group/filmko-slices.git (main 3e55c1a)
+2026-12-07T06:50:45.9005183Z mirrored 7, failed 0
+2026-12-07T06:50:45.9092368Z Cleaning up orphan processes

@@ -1,0 +1,67 @@
+{
+ "at": "2026-12-08T04:37:29.258359+00:00",
+ "v30": 3,
+ "v60": 8,
+ "rate_per_hour": 8,
+ "stalled": true,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 47983264310,
+   "name": "fetch ak55c2771d4c",
+   "age": 36,
+   "code": 202
+  },
+  {
+   "repo": "ahmedsalahes-byte/filmko-pipeline",
+   "run": 47982876452,
+   "name": "fetch ak11ae8b8ff6",
+   "age": 39,
+   "code": 202
+  }
+ ],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 0,
+   "queued": 34,
+   "pending": 0,
+   "oldest": null
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "ahmedsalahes-byte/filmko-pipeline": {
+   "in_progress": 2,
+   "queued": 9,
+   "pending": 0,
+   "oldest": {
+    "run": 47982876452,
+    "name": "fetch ak11ae8b8ff6",
+    "age": 39
+   }
+  },
+  "ahmedsalahes-byte/filmko-videos": {
+   "in_progress": 16,
+   "queued": 3,
+   "pending": 9,
+   "oldest": {
+    "run": 47985158681,
+    "name": "akwam auto",
+    "age": 21
+   }
+  }
+ }
+}

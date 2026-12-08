@@ -1,0 +1,215 @@
+name: catalog add
+run-name: catalog add (static, no Firestore) deploy=${{ inputs.deploy }} selftest=${{ inputs.selftest }}
+on:
+  # push trigger: publishing the index must never wait on REST quota
+  push:
+    paths: ["tools/catalog_trigger.txt"]
+  workflow_dispatch:
+    inputs:
+      deploy: { description: "deploy to Hosting", required: false, default: "true" }
+      peek:
+        description: "title ids (comma) to print name/type/section from the static index (no Firestore)"
+        required: false
+        default: ""
+      e_repair:
+        description: "title ids (comma) whose /cat/e must be rebuilt from the existing k files, no Firestore"
+        required: false
+        default: ""
+      selftest: { description: "add the synthetic test entry from tools/cat_test (never with deploy)", required: false, default: "false" }
+permissions:
+  contents: write
+concurrency:
+  group: catalog-add
+  cancel-in-progress: false
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      REPO: ${{ github.repository }}
+      # الحسابات التانية: من غيرهم accts.sh بيرجع حساب واحد والبناء مايشوفش إصدارات adele/ahmed
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      GH_EXTRA: ${{ secrets.GH_EXTRA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: accounts (main repo + every replica with fetch.yml)
+        run: bash tools/accts.sh
+      - name: backfill catadd docs from the releases (no Firestore)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: |
+          set -u
+          python3 tools/catadd_backfill.py
+          # Adel 22:03: الرفع على release catadd بدل git push — الريبو بيتبعت له كل ~30 ثانية من
+          # workflows تانية فالـpush بيفشل ويتكرر، والمستندات بتضيع مع الـrunner. الإصدار مستقر.
+          ls tools/catadd/*.json 2>/dev/null | wc -l
+          gh release view catadd -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create catadd -R "$GITHUB_REPOSITORY" -t catadd -n "static publish records" --prerelease >/dev/null 2>&1 || true
+          ls tools/catadd/*.json 2>/dev/null | xargs -r -P 8 -I{} gh release upload catadd {} -R "$GITHUB_REPOSITORY" --clobber 2>/dev/null || echo "backfill: some uploads failed (retried next run)"
+      - name: collect publish records (release catadd)
+        run: |
+          mkdir -p catadd
+          gh release download catadd -R "$GITHUB_REPOSITORY" -p 'catadd-*.json' -D catadd --clobber 2>/dev/null || echo "no catadd release yet"
+          for f in tools/catadd/*.json; do [ -e "$f" ] && cp "$f" "catadd/catadd-$(basename "$f")"; done 2>/dev/null || true
+          if [ "${{ inputs.selftest }}" = "true" ]; then cp tools/cat_test/catadd-*.json catadd/; fi
+          ls catadd | wc -l
+      - name: fill TMDb story/cast for the ids we hold (tools/cat_meta_tmdb2.json, cached)
+        continue-on-error: true
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: |
+          set +e
+          node tools/tmdb_meta_fill.mjs
+          if ! git diff --quiet -- tools/cat_meta_tmdb2.json 2>/dev/null; then
+            git config user.name bot; git config user.email bot@users.noreply.github.com
+            git add tools/cat_meta_tmdb2.json
+            git commit -qm "tmdb: story/cast fill" || true
+            for i in 1 2 3; do git fetch -q origin main; git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true; git push -q origin HEAD:main && break || sleep 3; done
+          fi
+      - name: build additive catalog and verify old entries are unchanged
+        run: node tools/catalog_add.mjs catadd
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: cat-build, path: work/cat, if-no-files-found: ignore }
+      - name: write /cat/e/<titleId>.json from the catadd records
+        run: node tools/cat_episodes_add.mjs
+      - name: prune /cat/e - keep only episodes whose play file really serves bytes (order 19:28)
+        env:
+          GH_PAT: ${{ secrets.GH_PAT || github.token }}
+        run: python3 tools/cat_prune_links.py
+      - name: peek titles (name/type/section from the static index, no Firestore)
+        if: ${{ inputs.peek != '' }}
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_peek.mjs $(printf '%s' "${{ inputs.peek }}" | tr ',' ' ')
+      - name: rebuild /cat/e for named titles from the k files we already hold (no Firestore)
+        if: ${{ inputs.e_repair != '' }}
+        run: python3 tools/cat_e_from_k.py $(printf '%s' "${{ inputs.e_repair }}" | tr ',' ' ')
+      - name: repair placeholder names (name = the id) from the guard seed + TMDb, no Firestore
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: node tools/cat_fix_names.mjs
+      - name: section follows the title's own script (Arabic -> ar_*, Latin -> fo_*), then the curated map
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          SECTION_BY_SCRIPT: "1"
+        run: node tools/cat_fix_section.mjs
+      - name: add published titles that have media but are missing from the static index (moved.txt + live /cat, no Firestore)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          mkdir -p moved
+          gh release download moved -R "$GITHUB_REPOSITORY" -p 'moved.txt' -D moved --clobber 2>/dev/null || echo "no moved release yet"
+          node tools/cat_index_from_moved.mjs moved/moved.txt
+      - name: hide any indexed title whose name is still its raw id (a tile reading ak... is broken)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_guard_name.mjs
+      - name: write /cat/k and /cat/m for every published title (static fallback, no Firestore)
+        run: python3 tools/cat_km.py
+      - name: complete per-item video keys from <item>.key2 release files (no Firestore, offline unwrap)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/vkeys_from_key2.mjs
+      - name: export per-item video keys into /cat/k (static, one-time - no runtime Firestore)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          ENC_KEY_B64: ${{ secrets.ENC_KEY_B64 }}
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          set -u
+          node tools/vkeys_export.mjs
+          [ -f tools/vkeys_export.done ] || exit 0
+          git config user.name "vkeys"; git config user.email "vkeys@local"
+          git add tools/vkeys_export.done tools/vkeys_export.mjs
+          git diff --cached --quiet && { echo "vkeys: nothing to commit"; exit 0; }
+          git commit -qm "vkeys: one-time export of per-item video keys into /cat/k (static)"
+          for i in 1 2 3; do
+            git push -q "https://x:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:main && exit 0
+            git fetch -q origin main || true
+            git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+            sleep $((i * 3))
+          done
+          echo "vkeys: flag commit not pushed (next run re-commits)"
+      - name: hide any indexed title that has no key (no k = broken playback for the user)
+        run: python3 tools/cat_guard_k.py
+      - name: hide any indexed title with no working http source (no link, or only tg:// - nothing to play or download)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_guard_link.mjs
+      - name: write /cat/app.json from config/app (every deploy carries the live release values)
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: python3 tools/cat_appjson_fs.py
+      - name: debug cat build (episode files present before deploy)
+        run: |
+          ls work/cat/m | wc -l; ls work/cat/m | grep -c 's01e' || true
+          for f in ak9ffc10589cs01e001 ak54bd51f8d2s01e001; do
+            [ -s "work/cat/m/$f.json" ] && echo "BUILD_HAS m/$f $(stat -c %s work/cat/m/$f.json)" || echo "BUILD_MISSING m/$f"
+            [ -s "work/cat/k/$f.json" ] && echo "BUILD_HAS k/$f $(stat -c %s work/cat/k/$f.json)" || echo "BUILD_MISSING k/$f"
+          done
+      - name: build the static short-number map /cat/qn.json (the /w/<n> and /<n>.jpg routes, no Firestore)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_qn.mjs
+      - name: apply the drop list (tools/cat_remove.json) and un-drop anything that came back in catadd
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          set -u
+          node tools/cat_filter.mjs catadd
+          git config user.name "catalog-drop"; git config user.email "drop@local"
+          git add tools/cat_remove.json 2>/dev/null || true
+          git diff --cached --quiet && { echo "drop list: unchanged"; exit 0; }
+          git commit -qm "drop list: clear ids that were published again"
+          for i in 1 2 3; do
+            git push -q "https://x:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:main && exit 0
+            git fetch -q origin main || true
+            git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+            sleep $((i * 3))
+          done
+          echo "drop list commit not pushed (kept for next run)"
+      - name: restore any title that was dropped from the live index by mistake (tools/cat_restore_ids.json, add-only)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_restore.mjs
+      - name: fill the sealed poster/story of titles whose poster is empty (tools/cat_posters_fix.json)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_fix_poster.mjs
+      - name: copy every poster onto our own storage (/cat/p/<id>.jpg) and point the catalog at it
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/posters_local.mjs
+      - name: deploy to Firebase Hosting (/cat/ only, no Firestore)
+        if: ${{ inputs.selftest != 'true' && inputs.deploy != 'false' }}
+        run: python3 tools/catalog_deploy.py
+      - name: "self-heal: re-run catalog add if the live index lost titles"
+        if: ${{ always() && inputs.deploy != 'false' && inputs.selftest != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: |
+          set -u
+          want=$(python3 -c 'import json;print(len(json.load(open("work/cat/index.json")).get("titles") or []))' 2>/dev/null || echo 0)
+          have=0
+          for i in 1 2 3; do
+            sleep 15
+            curl -s -H 'Cache-Control: no-cache' "https://filmko-main.web.app/cat/index.json?cb=$RANDOM$i" -o /tmp/live.json || true
+            have=$(python3 -c 'import json;print(len(json.load(open("/tmp/live.json")).get("titles") or []))' 2>/dev/null || echo 0)
+            echo "SELFHEAL try $i built=$want live=$have"
+            [ "$have" -ge "$want" ] && break
+          done
+          if [ "$want" -gt 0 ] && [ "$have" -lt "$want" ]; then
+            echo "SELFHEAL: live index short by $((want - have)) titles (a stale deploy landed on top) - re-running catalog add now"
+            # Adel 06:29: إعادة الإرسال بتدخل نفس الـconcurrency group وبتلغي التشغيلة الـpending، فالكتالوج بيفضل يدور في حلقة
+            # ومبيوصلش للنشر أبدًا. بنسجّل بس، والتصحيح بيبقى بتشغيلة واحدة بيدنا.
+            echo "SELFHEAL: live is short - NOT re-dispatching (would cancel the queued run); fix and re-run once"
+          else
+            echo "SELFHEAL ok"
+          fi

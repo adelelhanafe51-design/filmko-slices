@@ -1,0 +1,57 @@
+// يكمّل مفاتيح الفيديو في /cat/k من ملفات <item>.key2 اللي في releases v-<item> — بدون فايرستور.
+// المفتاح: <item>.key2 = AES-256-CBC(base64) للـ32 بايت الخام، ملفوفة بـSEAL_KEY (pbkdf2).
+// بيفك أوفلاين بـopenssl، وبيحط base64(32) في vks[item] لكل عنصر ناقص (مش للعنوان بس).
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const REPOS = (process.env.KEY_REPOS || 'aaaaaaaaaaaaaana-tech/filmko-jobs,adelelhanafe51-design/filmko-pipeline,ahmedsalahes-byte/filmko-videos').split(',');
+const KEY = process.env.SEAL_KEY;
+const SITE = process.env.SITE || 'filmko-main';
+const BASE = `https://${SITE}.web.app/cat/`;
+if (!KEY) { console.error('vkeys2: SEAL_KEY missing'); process.exit(1); }
+const idx = JSON.parse(fs.readFileSync('work/cat/index.json', 'utf8'));
+
+const getJson = async (n) => { try { const r = await fetch(BASE + n + '?x=' + Date.now(), { headers: { 'Cache-Control': 'no-cache' } }); if (r.ok) return await r.json(); } catch {} return null; };
+const getBin = async (u) => {
+  try { const r = await fetch(u, { headers: { 'User-Agent': 'curl/8' }, signal: AbortSignal.timeout(30000) }); if (r.ok) return Buffer.from(await r.arrayBuffer()); } catch {}
+  return null;
+};
+
+function unwrap(buf) {
+  const p = '/tmp/k2.b64';
+  fs.writeFileSync(p, buf);
+  try {
+    const out = execFileSync('openssl', ['enc', '-d', '-aes-256-cbc', '-pbkdf2', '-pass', 'env:SEAL_KEY', '-base64', '-A', '-in', p], { env: { ...process.env, SEAL_KEY: KEY }, maxBuffer: 1 << 20 });
+    return out.length === 32 ? out.toString('base64') : null;
+  } catch { return null; }
+}
+
+let items = 0, have = 0, added = 0, missing = 0, files = 0;
+for (const t of idx.titles || []) {
+  const id = t.id;
+  let k = null;
+  const p = `work/cat/k/${id}.json`;
+  if (fs.existsSync(p)) { try { k = JSON.parse(fs.readFileSync(p, 'utf8')); } catch {} }
+  if (!k) k = await getJson(`k/${id}.json`);
+  if (!k || !k.vm) continue;
+  const vks = k.vks || {};
+  const ids = [...new Set(Object.keys(k.vm).map((x) => x.replace('_', '-').replace(/-\d{3,4}$/, '')))];
+  let changed = false;
+  for (const it of ids) {
+    items++;
+    if (vks[it]) { have++; continue; }
+    let key = null;
+    for (const repo of REPOS) {
+      const b = await getBin(`https://github.com/${repo}/releases/download/v-${it}/${it}.key2`);
+      if (b) { key = unwrap(b); if (key) break; }
+    }
+    if (key) { vks[it] = key; added++; changed = true; } else missing++;
+  }
+  if (changed) {
+    k.vks = vks;
+    fs.mkdirSync('work/cat/k', { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(k));
+    files++;
+  }
+}
+console.log(`vkeys2: items=${items} already=${have} added=${added} still_missing=${missing} files_written=${files} complete_pct=${items ? ((have + added) / items * 100).toFixed(1) : 0}`);

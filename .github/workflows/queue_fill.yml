@@ -1,0 +1,42 @@
+name: queue fill
+run-name: queue fill
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: queue-fill-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  fill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_PAT: ${{ secrets.GH_PAT }}
+      REPO: ${{ github.repository }}
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      GH_EXTRA: ${{ secrets.GH_EXTRA }}
+      LOOKBACK: "20"
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: fill the queue (merge worker slices, recover urls from run logs)
+        run: python3 tools/queue_fill.py
+      - name: commit the queue when it changed
+        run: |
+          git config user.name bot
+          git config user.email bot@users.noreply.github.com
+          git add tools/redo_queue.tsv
+          if git diff --cached --quiet; then echo "queue unchanged"; exit 0; fi
+          git commit -qm "queue fill: merge worker slices + recover urls from run logs"
+          git pull --rebase -q || true
+          git push -q && echo "queue pushed"
+      # الفهرس الثابت بيتغذى من الإصدارات نفسها: publish_ext بيكتب Firestore الأول، فلو Firestore رجّع 429
+      # الإصدار بيتعمل ومحدش بيوصله في /cat/ (المستخدم بيشوف مكن شغال وما فيش جديد). الخطوة دي إضافة بس.
+      - name: catalog feed from releases (no Firestore)
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: python3 tools/catadd_from_releases.py --max-new 10

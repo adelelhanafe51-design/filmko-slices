@@ -1,0 +1,30 @@
+﻿2026-12-07T06:50:29.8984410Z Current runner version: '2.338.2'
+2026-12-07T06:50:29.9004946Z ##[group]Runner Image Provisioner
+2026-12-07T06:50:29.9005704Z Hosted Compute Agent
+2026-12-07T06:50:29.9006141Z Version: 20261111.635
+2026-12-07T06:50:29.9006613Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-07T06:50:29.9007212Z Build Date: 2026-11-11T01:49:01Z
+2026-12-07T06:50:29.9007721Z Worker ID: {acfa84cb-a376-490a-939f-b4f5471f3637}
+2026-12-07T06:50:29.9008607Z Region: us-west-2
+2026-12-07T06:50:29.9009028Z Cloud: AWS
+2026-12-07T06:50:29.9009479Z ##[endgroup]
+2026-12-07T06:50:29.9010706Z ##[group]Operating System
+2026-12-07T06:50:29.9011158Z Ubuntu
+2026-12-07T06:50:29.9011583Z 26.04.1
+2026-12-07T06:50:29.9011971Z LTS
+2026-12-07T06:50:29.9012403Z ##[endgroup]
+2026-12-07T06:50:29.9012818Z ##[group]Runner Image
+2026-12-07T06:50:29.9013261Z Image: ubuntu-26.04
+2026-12-07T06:50:29.9013705Z Version: 20261129.15.1
+2026-12-07T06:50:29.9014522Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-07T06:50:29.9015800Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-07T06:50:29.9016521Z ##[endgroup]
+2026-12-07T06:50:29.9017333Z ##[group]GITHUB_TOKEN Permissions
+2026-12-07T06:50:29.9019519Z Contents: read
+2026-12-07T06:50:29.9019977Z Metadata: read
+2026-12-07T06:50:29.9020404Z ##[endgroup]
+2026-12-07T06:50:29.9022051Z Secret source: Actions
+2026-12-07T06:50:29.9022906Z Cache mode: write
+2026-12-07T06:50:29.9023554Z Prepare workflow directory
+2026-12-07T06:50:29.9392629Z Prepare all required actions
+2026-12-07T06:50:29.9453584Z Complete job name: mirror

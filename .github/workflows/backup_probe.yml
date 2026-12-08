@@ -1,0 +1,17 @@
+name: backup probe
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      TOK: ${{ secrets.FLEET_TOKEN_ADELEL }}
+      TARGET: adelelhanafe51-design/filmko-backup
+    steps:
+      - run: |
+          set -u
+          echo "default branch: $(curl -s -H "Authorization: Bearer $TOK" https://api.github.com/repos/$TARGET | jq -r '.default_branch // "?"')"
+          echo "workflows:"
+          curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/actions/workflows" | jq -r '.workflows[]?|"  \(.path) \(.name) \(.state)"'
+          echo "perm push: $(curl -s -H "Authorization: Bearer $TOK" https://api.github.com/repos/$TARGET | jq -r '.permissions.push')"

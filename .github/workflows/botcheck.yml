@@ -1,0 +1,46 @@
+name: botcheck
+run-name: botcheck - every bot token from repo secrets
+# يختبر كل بوت من جوه GitHub Actions: getMe + عضوية القناة + إرسال document صغير.
+# ممنوع يطبع أي توكن - بيطبع username/status/نتيجة الإرسال بس.
+on:
+  workflow_dispatch:
+    inputs:
+      chat:
+        description: "chat id (default -1005966164112)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe bots
+        env:
+          CHAT_IN: ${{ inputs.chat }}
+          CHAT_SEC: ${{ secrets.TG_CHAT_ID }}
+          T1: ${{ secrets.TG_BOT_TOKEN }}
+          T2: ${{ secrets.TG_BOT_TOKEN_2 }}
+          T3: ${{ secrets.TG_BOT_TOKEN_3 }}
+          T4: ${{ secrets.TG_BOT_TOKEN_4 }}
+          T5: ${{ secrets.TG_BOT_TOKEN_5 }}
+        run: |
+          set -u
+          CHAT="${CHAT_IN:-}"
+          [ -n "$CHAT" ] || CHAT="${CHAT_SEC:--1005966164112}"
+          echo "target chat: $CHAT"
+          if [ "$CHAT" = "-1005966164112" ]; then echo "chat id == -1005966164112 (the requested channel)"; else echo "chat id != -1005966164112 - different channel"; fi
+          printf 'filmko telegram probe %s\n' "$(date -u +%FT%TZ)" > /tmp/probe.txt
+          n=0
+          for name in T1 T2 T3 T4 T5; do
+            n=$((n+1))
+            tok="$(eval "printf '%s' \"\${$name}\"")"
+            if [ -z "$tok" ]; then echo "bot$n ($name): secret EMPTY"; continue; fi
+            me="$(curl -s --max-time 20 "https://api.telegram.org/bot$tok/getMe")"
+            echo "bot$n ($name): getMe $(printf '%s' "$me" | jq -c '{ok, username:.result.username, id:.result.id, err:.description}')"
+            ch="$(curl -s --max-time 20 "https://api.telegram.org/bot$tok/getChat?chat_id=$CHAT")"
+            echo "bot$n chat: $(printf '%s' "$ch" | jq -c '{ok, type:.result.type, title:.result.title, id:.result.id, err:.description}')"
+            snd="$(curl -s --max-time 60 -F "chat_id=$CHAT" -F "document=@/tmp/probe.txt" -F "caption=bot$n probe" "https://api.telegram.org/bot$tok/sendDocument")"
+            echo "bot$n send: $(printf '%s' "$snd" | jq -c '{ok, msg_id:.result.message_id, err:.description, code:.error_code}')"
+          done

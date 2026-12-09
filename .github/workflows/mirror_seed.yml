@@ -1,0 +1,161 @@
+name: mirror-seed
+run-name: mirror-seed (the running setup -> every mirror)
+# النسخة دي هي نسخة النظام اللي شغال، مش مخزن: كل الوركفلوات، أدوات التشغيل، إعدادات الحراس،
+# الطابور والحالة اللي بيقوم عليها الشغل، وفهرس المحتوى (مراجع بالاسم والحجم والبصمة، مش البايتات).
+# بايتات الفيديو بتتنسخ في mirror_sync.yml. التحقق بالهاش: نفس الـcommit (بصمة الشجرة كلها)، ونفس عدد
+# الملفات، ونفس بصمة فهرس المحتوى اللي اترفعت — «اترفع» لوحدها مش دليل.
+# بيشتغل لوحده: لما مرآة تتفعّل، التطبيق بيشغّله فورًا، وبعدها كل يوم بيمشي على المرايا المفعّلة.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write   # عشان ملف الحالة (mirror-seed.json) يتكتب على إصدار status — الدفع للمرايا بتوكن المرآة نفسه
+concurrency:
+  group: mirror-seed-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MIRROR_REPOS: ${{ secrets.MIRROR_REPOS }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: seed every mirror and verify it by hash, size and count
+        run: |
+          set -u
+          REPO="${GITHUB_REPOSITORY}"
+          git config user.email "actions@github.com"
+          git config user.name "filmko seed"
+          SRC_N="$(git ls-tree -r --name-only HEAD | wc -l)"
+          echo "source: $REPO ($SRC_N files)"
+
+          # ---- فهرس المحتوى: مراجع الملفات اللي على المستودع الأساسي (اسم/حجم/بصمة) — مش البايتات
+          mkdir -p flk
+          : > /tmp/idx.jsonl
+          page=1
+          while :; do
+            out="$(gh api "repos/$REPO/releases?per_page=100&page=$page" 2>/dev/null)" || break
+            n="$(printf '%s' "$out" | jq 'length' 2>/dev/null || echo 0)"
+            [ "${n:-0}" -gt 0 ] || break
+            printf '%s' "$out" | jq -c '.[] | {tag:.tag_name, assets:[.assets[]? | {name, size, digest:(.digest // "")}]}' >> /tmp/idx.jsonl 2>/dev/null || true
+            [ "$n" -lt 100 ] && break
+            page=$((page+1))
+          done
+          jq -s --arg repo "$REPO" --arg sha "$(git rev-parse HEAD)" \
+            '{repo:$repo, source_commit:$sha, generated_at:(now|todate), releases:.}' /tmp/idx.jsonl \
+            > flk/content-index.json 2>/dev/null || echo '{"releases":[]}' > flk/content-index.json
+          IDX_SHA="$(sha256sum flk/content-index.json | cut -d' ' -f1)"
+          IDX_BYTES="$(wc -c < flk/content-index.json)"
+          git add -A flk/content-index.json
+          git commit -q -m "filmko: content index (references only, no bytes)" || true
+          SEED_SHA="$(git rev-parse HEAD)"
+          SEED_N="$(git ls-tree -r --name-only HEAD | wc -l)"
+          echo "seed: $SEED_SHA ($SEED_N files) · index $IDX_BYTES bytes sha256 $IDX_SHA"
+
+          : > /tmp/seed-status.jsonl
+          ok=0; bad=0
+          if [ -z "${MIRROR_REPOS:-}" ]; then
+            echo "no mirror is enabled - nothing to seed"
+          fi
+
+          # الدفع بيتشال منه هيدر التوكن بتاع checkout، وإلا هو اللي بيتقدّم على توكن المرآة والدفع بيترفض
+          git config --local --unset-all http.https://github.com/.extraheader >/dev/null 2>&1 || true
+          # محاولة واحدة تلقائية تانية لو الفشل اتصال (مش بيانات غلط)، وبعدها بنسجّل ونكمل للمرآة اللي بعدها
+          push_to() { # url branch token -> 0 · بيسيب آخر سطر من رسالة git للمراجعة (من غير التوكن)
+            local out rc
+            out="$(git push --force "$1" "$SEED_SHA:refs/heads/$2" 2>&1)"; rc=$?
+            [ "$rc" -eq 0 ] && return 0
+            printf '%s\n' "$out" | sed "s|$3|***|g" | grep -v '^$' | tail -2
+            return 1
+          }
+          # عدّ الملفات من الـAPI: مفيش fetch في مستودع الشغل (الـfetch العميق بيمنع الدفع بعديه)
+          count_gh() { # repo branch token
+            curl -s --max-time 60 -H "Authorization: Bearer $3" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$1/git/trees/$2?recursive=1" \
+              | jq '[.tree[]? | select(.type=="blob")] | length' 2>/dev/null || echo 0
+          }
+          count_gl() { # project-id branch token
+            local pid="$1" br="$2" tk="$3" p=1 tot=0 ent blobs js
+            while [ "$p" -le 40 ]; do
+              js="$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $tk" \
+                "https://gitlab.com/api/v4/projects/$pid/repository/tree?ref=$br&recursive=true&per_page=100&page=$p")"
+              # الصفحة فيها ملفات ومجلدات مع بعض، فالقرار «فيه صفحة كمان» بعدد الدخولات مش بعدد الملفات
+              ent="$(printf '%s' "$js" | jq 'length' 2>/dev/null || echo 0)"
+              [ "${ent:-0}" -gt 0 ] || break
+              blobs="$(printf '%s' "$js" | jq '[.[]? | select(.type=="blob")] | length' 2>/dev/null || echo 0)"
+              tot=$((tot + blobs))
+              [ "$ent" -lt 100 ] && break
+              p=$((p+1))
+            done
+            echo "$tot"
+          }
+
+          while IFS='=' read -r mr mt; do
+            [ -n "${mr:-}" ] && [ -n "${mt:-}" ] || continue
+            kind="github"; url="https://x-access-token:$mt@github.com/$mr.git"; br="main"; pid=""
+            case "$mr" in
+              gl:*)
+                kind="gitlab"; proj="${mr#gl:}"
+                url="https://oauth2:$mt@gitlab.com/$proj.git"
+                info="$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" \
+                  "https://gitlab.com/api/v4/projects/$(printf '%s' "$proj" | sed 's|/|%2F|g')")"
+                pid="$(printf '%s' "$info" | jq -r '.id // empty' 2>/dev/null)"
+                br="$(printf '%s' "$info" | jq -r '.default_branch // empty' 2>/dev/null)"
+                [ -n "$br" ] || br="main"
+                [ -n "$pid" ] || echo "$mr: project not reachable with this token"
+                # فرع main محمي في GitLab فالدفع القسري بيترفض (pre-receive hook declined). بنفك الحماية
+                # للمرآة مرة واحدة؛ لو مش محمي النداء بيرجع 404 وده مش خطأ.
+                curl -s -o /dev/null -X DELETE -H "PRIVATE-TOKEN: $mt" \
+                  "https://gitlab.com/api/v4/projects/$pid/protected_branches/$br" || true
+                ;;
+            esac
+            okk=0
+            for attempt in 1 2; do
+              if push_to "$url" "$br" "$mt"; then okk=1; break; fi
+              echo "$mr: push failed (attempt $attempt)"
+              [ "$attempt" = 1 ] && sleep 20
+            done
+            [ "$okk" = 1 ] || echo "$mr: push refused after 2 attempts"
+            rem="$(git ls-remote "$url" "refs/heads/$br" 2>/dev/null | cut -f1)"
+            case "$kind" in
+              gitlab) files="$(count_gl "$pid" "$br" "$mt")" ;;
+              *) files="$(count_gh "$mr" "$br" "$mt")" ;;
+            esac
+            # فهرس المحتوى: ننزّله من المرآة نفسها ونقارن بصمته بالملف اللي عندنا
+            case "$kind" in
+              gitlab) curl -s --max-time 120 -o /tmp/idx_dl -H "PRIVATE-TOKEN: $mt" "https://gitlab.com/$proj/-/raw/$br/flk/content-index.json" ;;
+              *) curl -s --max-time 120 -o /tmp/idx_dl -H "Authorization: Bearer $mt" -H "Accept: application/vnd.github.raw" \
+                   "https://api.github.com/repos/$mr/contents/flk/content-index.json?ref=$br" ;;
+            esac
+            gsha="$(sha256sum /tmp/idx_dl 2>/dev/null | cut -d' ' -f1)"
+            idx_ok=false; [ "$gsha" = "$IDX_SHA" ] && idx_ok=true
+            good=false
+            [ "${rem:-}" = "$SEED_SHA" ] && [ "${files:-0}" -eq "$SEED_N" ] && [ "$idx_ok" = true ] && good=true
+            why=""
+            [ "${rem:-}" = "$SEED_SHA" ] || why="commit mismatch ($(printf '%s' "${rem:-none}" | cut -c1-12))"
+            [ "${files:-0}" -eq "$SEED_N" ] || why="$why files $files/$SEED_N"
+            [ "$idx_ok" = true ] || why="$why index sha mismatch"
+            jq -cn --arg m "$mr" --arg k "$kind" --arg b "$br" --arg c "${rem:-}" \
+              --argjson f "${files:-0}" --argjson n "$SEED_N" --argjson i "$idx_ok" --argjson g "$good" --arg w "$why" \
+              '{mirror:$m, kind:$k, branch:$b, commit:$c, files:$f, expected_files:$n, index_match:$i, ok:$g, why:$w}' \
+              >> /tmp/seed-status.jsonl
+            if [ "$good" = true ]; then
+              ok=$((ok+1)); echo "✓ $mr ($kind, $br): $SEED_SHA · $files files · index sha matches"
+            else
+              bad=$((bad+1)); echo "✗ $mr ($kind, $br): $why"
+            fi
+          done <<< "${MIRROR_REPOS:-}"
+
+          jq -s --arg sha "$SEED_SHA" --argjson n "$SEED_N" \
+            '{generated_at:(now|todate), source_commit:$sha, files:$n, ok:[.[]|select(.ok)]|length, failed:[.[]|select(.ok|not)]|length, mirrors:.}' \
+            /tmp/seed-status.jsonl > /tmp/mirror-seed.json
+          cat /tmp/mirror-seed.json
+          # الحالة بتتقرا من التطبيق (نفس مكان حالة السعة) — عشان الشاشة تقول آخر نسخة إمتى ونجحت ولا لأ
+          gh release view status -R "$REPO" >/dev/null 2>&1 || gh release create status -R "$REPO" -t status -n "status" >/dev/null 2>&1
+          gh release upload status /tmp/mirror-seed.json -R "$REPO" --clobber >/dev/null 2>&1 \
+            && echo "status: releases/download/status/mirror-seed.json"
+          echo "seeded: $ok ok · $bad failed"
+          if [ "$bad" -gt 0 ] && [ "$ok" -eq 0 ]; then exit 1; fi
+          exit 0

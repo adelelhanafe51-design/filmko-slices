@@ -1,0 +1,55 @@
+name: continuity
+run-name: continuity guard (publish must never stop)
+on:
+  workflow_dispatch:
+    inputs:
+      rate_floor:
+        description: "items/hour floor (below it the guard cleans the queue and re-dispatches)"
+        required: false
+        default: "10"
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: continuity-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      GH_EXTRA: ${{ secrets.GH_EXTRA }}
+      REPO: ${{ github.repository }}
+      RATE_FLOOR: ${{ inputs.rate_floor || '10' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: accounts (main repo + every replica with fetch.yml)
+        run: bash tools/accts.sh
+      - name: guard (rate + hung runs + re-dispatch)
+        run: python3 tools/continuity_guard.py
+      - name: commit the status the wake reads
+        if: always()
+        run: |
+          set -u
+          git config user.name "continuity"; git config user.email "continuity@local"
+          git add status/continuity.json 2>/dev/null || true
+          git diff --cached --quiet && { echo "status: unchanged"; exit 0; }
+          git commit -qm "continuity: $(date -u +%H:%M) status"
+          for i in 1 2 3; do
+            git push -q "https://x:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:main && exit 0
+            git fetch -q origin main || true
+            git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+            sleep $((i * 3))
+          done
+          echo "continuity status not pushed (kept for next run)"
+      - name: chain (keep the guard alive even when the cron skips a tick)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+        run: gh workflow run continuity.yml -R "$GITHUB_REPOSITORY" || echo "chain failed"

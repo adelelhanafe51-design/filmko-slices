@@ -1,0 +1,328 @@
+From fa57ee97e8bc763a049348f9f84c1749d10dcb73 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 09:42:42 +0200
+Subject: [PATCH] telegram: any bot in the channel can read a part, not just
+ the one that uploaded it
+
+A Telegram file_id only works for the bot that received the document, so a part
+uploaded by bot 2 was unreadable whenever the guard, the resolver or the app
+tried it with another bot.
+
+Worker (ext_lib.sh):
+- after the parts are posted, each bot asks getUpdates for the channel posts and
+  records its own file id for every message, written into the manifest as
+  parts[i].fids {botIndex: fileId}. No second copy of any part is created; a bot
+  that is not in the channel simply contributes nothing and nothing fails.
+- tg_doc hands the message id back through TG_MID_FILE (a variable set inside
+  $( ) is lost).
+- verify_one: tg_part_candidates / tg_stat_any / tg_get_any try the uploader
+  first (exactly the old behaviour) and then any bot with its own id for the
+  part, so a dead bot no longer fails the whole target.
+- the manifest itself is fetched with any bot that can, not only bot 0.
+- manifests without fids behave exactly as before.
+
+Worker resolver (worker-cron/worker.js):
+- tgUrlPart: uploader id first, then the other bots' ids for the same message
+- /parts hands the alternatives to the player on the lazy part url (&a=), and
+  /s, the stream retry and the pre-flight resolve all use them
+
+Proven offline: real upload_one + verify_one with curl, tg_get and tg_stat
+stubbed (a 3-part manifest readable only through a non-uploader bot plays end to
+end, a bot missing from the channel is tolerated, a single-bot fleet still fails
+loudly), plus node checks of tgUrlPart/parseAlts.
+---
+ tools/ext_lib.sh      | 99 +++++++++++++++++++++++++++++++++++++------
+ worker-cron/worker.js | 52 ++++++++++++++++++-----
+ 2 files changed, 127 insertions(+), 24 deletions(-)
+
+diff --git a/tools/ext_lib.sh b/tools/ext_lib.sh
+index 8c63da8..a100c43 100644
+--- a/tools/ext_lib.sh
++++ b/tools/ext_lib.sh
+@@ -158,7 +158,14 @@ tg_doc() { # bot_token chat_id file name -> file_id on stdout
+     resp="$(curl -sS --max-time 1800 -F "chat_id=$chat" -F "document=@$f;filename=$name" \
+       "https://api.telegram.org/bot$tok/sendDocument" 2>/dev/null)" || resp=""
+     ok="$(printf '%s' "$resp" | jq -r '.ok // false' 2>/dev/null)"
+-    if [ "$ok" = true ]; then printf '%s\n' "$(printf '%s' "$resp" | jq -r '.result.document.file_id')"; return 0; fi
++    if [ "$ok" = true ]; then
++      # المعرّف الرقمي للرسالة لازم يرجع للكالي، والكالي بياخد الـfile_id من الـstdout جوه $( )
++      # يعني أي متغير بيتهيأ هنا بيضيع، فبنكتبه في ملف لو الكالي طلبه
++      if [ -n "${TG_MID_FILE:-}" ]; then
++        printf '%s' "$(printf '%s' "$resp" | jq -r '.result.message_id // empty' 2>/dev/null)" > "$TG_MID_FILE"
++      fi
++      printf '%s\n' "$(printf '%s' "$resp" | jq -r '.result.document.file_id')"; return 0
++    fi
+     ra="$(printf '%s' "$resp" | jq -r '.parameters.retry_after // 0' 2>/dev/null)"
+     # telegram sometimes reports the wait only in the description ("retry after 8"), even with error 400
+     if [ "$ra" = 0 ] || [ -z "$ra" ] || [ "$ra" = null ]; then
+@@ -215,6 +222,45 @@ tg_stat() { # bot_token file_id -> prints the file size telegram holds for that
+ # to expected. HTTP providers are verified by publish_ext.sh with a plain GET; a telegram ref has no
+ # URL at all, so its bytes are read back through the bot API and hashed here - manifest first, then
+ # every part in order, exactly the way the app assembles it.
++# ---- قراءة جزء من أي بوت ----
++# المعرّف في تيليجرام خاص بكل بوت، فالبوت اللي رفع الجزء الأول كان الوحيد اللي يقدر يقراه. دلوقتي الجزء
++# بيمشي على ترتيب: البوت اللي رفعه بمعرّفه (زي ما كان بالظبط)، وبعده أي بوت عنده معرّف لنفس الرسالة.
++# مانفيست قديم من غير fids: مفيش مرشحين غير البوت اللي رفعه، يعني نفس السلوك القديم حرفياً.
++# الدوال دي بتقرا مصفوفة toks من الـscope اللي بيناديها (bash dynamic scoping).
++tg_part_candidates() { # manifest i -> "botIndex file_id" lines, uploader first
++  local man="$1" i="$2" fid pbot j bid
++  fid="$(jq -r ".parts[$i].file_id // empty" "$man" 2>/dev/null)"
++  pbot="$(jq -r ".parts[$i].bot // 0" "$man" 2>/dev/null)"
++  case "$pbot" in ''|*[!0-9]*) pbot=0 ;; esac
++  [ -n "$fid" ] && printf '%s %s\n' "$pbot" "$fid"
++  jq -r ".parts[$i].fids // {} | to_entries[] | \"\(.key) \(.value)\"" "$man" 2>/dev/null \
++    | while read -r j bid; do
++        case "$j" in ''|*[!0-9]*) continue ;; esac
++        [ "$j" = "$pbot" ] && continue
++        [ -n "$bid" ] && printf '%s %s\n' "$j" "$bid"
++      done
++}
++
++tg_stat_any() { # manifest i -> size from the first bot that answers (getFile only, no download)
++  local man="$1" i="$2" j fid n
++  while read -r j fid; do
++    [ -n "$fid" ] || continue
++    [ "$j" -lt "${#toks[@]}" ] 2>/dev/null || continue
++    n="$(tg_stat "${toks[$j]}" "$fid")" && [ -n "$n" ] && { printf '%s\n' "$n"; return 0; }
++  done < <(tg_part_candidates "$man" "$i")
++  return 1
++}
++
++tg_get_any() { # manifest i dest -> 0 when some bot delivered the part
++  local man="$1" i="$2" dest="$3" j fid
++  while read -r j fid; do
++    [ -n "$fid" ] || continue
++    [ "$j" -lt "${#toks[@]}" ] 2>/dev/null || continue
++    tg_get "${toks[$j]}" "$fid" "$dest" 2>/dev/null && return 0
++  done < <(tg_part_candidates "$man" "$i")
++  return 1
++}
++
+ verify_one() {
+   local prov="$1" cred="$2" base="$3" ref="$4" want="$5" tail tmpd man cnt i fid psize psha pbot h n _t
+   case "$prov" in
+@@ -226,8 +272,13 @@ verify_one() {
+       [ "${#toks[@]}" -ge 1 ] || { rm -rf "$tmpd"; echo "  telegram: no bot token" >&2; return 1; }
+       if [ "${tail#m:}" != "$tail" ]; then
+         man="$tmpd/manifest.json"
+-        # the manifest is always bot 0's: the worker resolves the ref itself with bot index 0
+-        tg_get "${toks[0]}" "${tail#m:}" "$man" || { rm -rf "$tmpd"; echo "  telegram: manifest unreadable" >&2; return 1; }
++        # the manifest is uploaded by bot 0, but any bot in the chat can fetch it with its own token:
++        # try each one so a dead bot 0 does not take the whole target down
++        _mok=0
++        for _t in "${toks[@]}"; do
++          tg_get "$_t" "${tail#m:}" "$man" 2>/dev/null && { _mok=1; break; }
++        done
++        [ "$_mok" = 1 ] || { rm -rf "$tmpd"; echo "  telegram: manifest unreadable" >&2; return 1; }
+         cnt="$(jq -r '.parts | length' "$man" 2>/dev/null)"
+         [ "${cnt:-0}" -ge 1 ] 2>/dev/null || { rm -rf "$tmpd"; echo "  telegram: manifest has no parts" >&2; return 1; }
+         # fast check (default): every part must exist on telegram with the exact size the manifest records (getFile,
+@@ -236,13 +287,13 @@ verify_one() {
+         if [ "${TG_VERIFY_FULL:-0}" != 1 ]; then
+           local -a vpids=(); local sample=" 0 $((cnt / 2)) $((cnt - 1)) " vbad="$tmpd/bad"
+           for i in $(seq 0 $((cnt - 1))); do
+-            fid="$(jq -r ".parts[$i].file_id" "$man")"; psize="$(jq -r ".parts[$i].size" "$man")"
++            psize="$(jq -r ".parts[$i].size" "$man")"
+             pbot="$(jq -r ".parts[$i].bot // 0" "$man")"; [ "$pbot" -lt "${#toks[@]}" ] 2>/dev/null || pbot=0
+             (
+-              n="$(tg_stat "${toks[$pbot]}" "$fid")" && [ "$n" = "$psize" ] || { echo "part $((i+1)) size ${n:-?} != $psize" >> "$vbad"; exit 1; }
++              n="$(tg_stat_any "$man" "$i")" && [ "$n" = "$psize" ] || { echo "part $((i+1)) size ${n:-?} != $psize" >> "$vbad"; exit 1; }
+               case "$sample" in *" $i "*)
+                 psha="$(jq -r ".parts[$i].sha256 // empty" "$man")"
+-                tg_get "${toks[$pbot]}" "$fid" "$tmpd/p$i" || { echo "part $((i+1)) unreadable" >> "$vbad"; exit 1; }
++                tg_get_any "$man" "$i" "$tmpd/p$i" || { echo "part $((i+1)) unreadable" >> "$vbad"; exit 1; }
+                 [ "$(stat -c%s "$tmpd/p$i")" = "$psize" ] || { echo "part $((i+1)) bad size" >> "$vbad"; exit 1; }
+                 { [ -z "$psha" ] || [ "$(sha256sum "$tmpd/p$i" | awk '{print $1}')" = "$psha" ]; } || { echo "part $((i+1)) sha mismatch" >> "$vbad"; exit 1; } ;;
+               esac
+@@ -255,12 +306,9 @@ verify_one() {
+           rm -rf "$tmpd"; return 0
+         fi
+         for i in $(seq 0 $((cnt - 1))); do
+-          fid="$(jq -r ".parts[$i].file_id" "$man")"
+           psize="$(jq -r ".parts[$i].size" "$man")"
+           psha="$(jq -r ".parts[$i].sha256 // empty" "$man")"
+-          pbot="$(jq -r ".parts[$i].bot // 0" "$man")"
+-          [ "$pbot" -lt "${#toks[@]}" ] 2>/dev/null || pbot=0
+-          tg_get "${toks[$pbot]}" "$fid" "$tmpd/p$i" || { rm -rf "$tmpd"; echo "  telegram: part $((i+1)) unreadable on bot $pbot" >&2; return 1; }
++          tg_get_any "$man" "$i" "$tmpd/p$i" || { rm -rf "$tmpd"; echo "  telegram: part $((i+1)) unreadable on every bot" >&2; return 1; }
+           n="$(stat -c%s "$tmpd/p$i")"
+           [ "$n" = "$psize" ] || { rm -rf "$tmpd"; echo "  telegram: part $((i+1)) is $n bytes, manifest says $psize" >&2; return 1; }
+           if [ -n "$psha" ]; then
+@@ -359,7 +407,7 @@ PY
+       # piece. Every part is uploaded as its own document and hashed, a manifest is uploaded last, and
+       # the ref points at the manifest; the worker and the app assemble the parts in order.
+       # A file that fits in one document gets a plain tg://<chat>/<fid> ref instead.
+-      local sz tmpd part n=0 parts_json whole psha psz bi nb k
++      local sz tmpd part n=0 parts_json whole psha psz bi nb k fids fpart j jf mid
+       local -a toks=()
+       while IFS= read -r _t; do [ -n "$_t" ] && toks+=("$_t"); done < <(tg_tokens "$cred")
+       nb="${#toks[@]}"
+@@ -387,7 +435,7 @@ PY
+         (
+           for ((idx = b; idx < total; idx += ns)); do
+             pn="$(basename "$f").p$(printf '%03d' "$idx")"
+-            fid="$(TG_TRIES=6 tg_doc "${toks[$((b % nb))]}" "$base" "${parts[$idx]}" "$pn")" || break
++            fid="$(TG_MID_FILE="$tmpd/r/$idx.mid" TG_TRIES=6 tg_doc "${toks[$((b % nb))]}" "$base" "${parts[$idx]}" "$pn")" || break
+             printf '%s' "$fid" > "$tmpd/r/$idx.fid"; printf '%s' "$((b % nb))" > "$tmpd/r/$idx.bot"
+           done
+         ) &
+@@ -399,18 +447,41 @@ PY
+         k=0
+         while [ "$k" -lt "$nb" ]; do
+           bi=$(( (idx + 1 + k) % nb ))
+-          fid="$(TG_TRIES=$([ "$k" -lt $((nb - 1)) ] && echo 4 || echo 14) tg_doc "${toks[$bi]}" "$base" "${parts[$idx]}" "$pn")" \
++          fid="$(TG_MID_FILE="$tmpd/r/$idx.mid" TG_TRIES=$([ "$k" -lt $((nb - 1)) ] && echo 4 || echo 14) tg_doc "${toks[$bi]}" "$base" "${parts[$idx]}" "$pn")" \
+             && { printf '%s' "$fid" > "$tmpd/r/$idx.fid"; printf '%s' "$bi" > "$tmpd/r/$idx.bot"; break; }
+           k=$((k + 1))
+         done
+         [ -s "$tmpd/r/$idx.fid" ] || { rm -rf "$tmpd"; echo "telegram: part $((idx + 1)) upload failed on all $nb bots" >&2; return 1; }
+       done
++      # ---- معرّف الملف عند كل بوت: نفس الرسالة في القناة، ومعرّف خاص بكل بوت. مفيش نسخة تانية من الملف ----
++      # البوتات الأدمن في القناة بيوصلهم نفس المنشور، فبناخد المعرّف بتاع كل واحد منهم بدل ما نرفع تاني.
++      # أي بوت مش في القناة أو اتضاف بعدين: مفيش معرّف ليه، ومفيش فشل.
++      if [ "$nb" -gt 1 ]; then
++        for ((j = 0; j < nb; j++)); do
++          curl -sS --max-time 60 "https://api.telegram.org/bot${toks[$j]}/getUpdates?limit=100&allowed_updates=%5B%22channel_post%22%5D" 2>/dev/null \
++            | jq -r --arg c "$base" '.result[]?.channel_post | select(. != null) | select(.document != null)
++                | select(((.chat.id|tostring) == $c) or (("@" + (.chat.username // "")) == $c))
++                | "\(.message_id) \(.document.file_id)"' 2>/dev/null > "$tmpd/r/bot$j.map" || true
++        done
++      fi
+       parts_json=""
+       for ((idx = 0; idx < total; idx++)); do
+         fid="$(cat "$tmpd/r/$idx.fid")"; bi="$(cat "$tmpd/r/$idx.bot")"
+         psha="$(sha256sum "${parts[$idx]}" | awk '{print $1}')"
+         psz="$(stat -c%s "${parts[$idx]}")"
+-        parts_json="${parts_json:+$parts_json,}{\"i\":$((idx + 1)),\"bot\":$bi,\"file_id\":\"$fid\",\"size\":$psz,\"sha256\":\"$psha\"}"
++        fids=""
++        mid="$(cat "$tmpd/r/$idx.mid" 2>/dev/null || true)"
++        if [ "$nb" -gt 1 ] && [ -n "$mid" ]; then
++          for ((j = 0; j < nb; j++)); do
++            [ "$j" = "$bi" ] && continue
++            [ -s "$tmpd/r/bot$j.map" ] || continue
++            jf="$(awk -v m="$mid" '$1 == m { print $2; exit }' "$tmpd/r/bot$j.map" 2>/dev/null)"
++            [ -n "$jf" ] && fids="${fids:+$fids,}\"$j\":\"$jf\""
++          done
++        fi
++        fpart=""
++        [ -n "$fids" ] && fpart=",\"fids\":{$fids}"
++        parts_json="${parts_json:+$parts_json,}{\"i\":$((idx + 1)),\"bot\":$bi,\"file_id\":\"$fid\"$fpart,\"size\":$psz,\"sha256\":\"$psha\"}"
+       done
+       whole="$(sha256sum "$f" | awk '{print $1}')"
+       mf="$tmpd/$(basename "$f").tgmanifest.json"
+diff --git a/worker-cron/worker.js b/worker-cron/worker.js
+index 1de2c86..2442bd8 100644
+--- a/worker-cron/worker.js
++++ b/worker-cron/worker.js
+@@ -236,17 +236,46 @@ async function tgUrl(env, fid, botIdx) {
+   return url;
+ }
+ 
++// A part is one document, but every bot in the channel sees it under its own file id (parts[i].fids in the
++// manifest). The uploader's id is tried first, exactly as before; when that bot is gone the other bots' ids
++// for the same message still resolve it. No second copy of any part exists anywhere.
++async function tgUrlPart(env, part) {
++  if (!part || !part.fid) return null;
++  const u = await tgUrl(env, part.fid, part.bot || 0);
++  if (u) return u;
++  const fids = part.fids || {};
++  for (const k of Object.keys(fids)) {
++    const b = Number(k);
++    if (!Number.isFinite(b) || b === (part.bot || 0) || !fids[k]) continue;
++    const v = await tgUrl(env, fids[k], b);
++    if (v) return v;
++  }
++  return null;
++}
++
++// the lazy part url carries the alternatives as [[bot, file id], ...] so one player request can fall back too
++function parseAlts(s) {
++  if (!s) return null;
++  try {
++    const a = JSON.parse(s);
++    if (!Array.isArray(a)) return null;
++    const m = {};
++    for (const e of a) if (Array.isArray(e) && e.length === 2 && Number.isFinite(Number(e[0])) && e[1]) m[String(Number(e[0]))] = String(e[1]);
++    return Object.keys(m).length ? m : null;
++  } catch (_) { return null; }
++}
++
+ // Resolving a file id costs one round trip to Telegram, and a long video has hundreds of parts. The
+ // stream resolves only the part it is about to send (plus the next one as a prefetch), so the first
+ // byte never waits for the whole manifest to be resolved.
+-async function tgFile(env, ref) {
++async function tgFile(env, ref, alts) {
+   const tail = ref.split("/").pop() || "";
+   if (tail.startsWith("m:")) {
+     const man = await tgManifest(env, ref);
+     if (!man) return null;
+-    return man.parts.map((p) => ({ i: p.i, fid: p.file_id, bot: p.bot || 0, size: p.size }));
++    return man.parts.map((p) => ({ i: p.i, fid: p.file_id, bot: p.bot || 0, fids: p.fids || null, size: p.size }));
+   }
+-  const url = await resolveRef(env, ref);
++  const url = await tgUrlPart(env, { fid: tail, bot: 0, fids: alts });
+   if (!url) return null;
+   const r = await fetch(url, { headers: { Range: "bytes=0-0" } });
+   if (!r.ok) return null;
+@@ -303,8 +332,9 @@ async function getBytes(part, url, range, i) {
+     } catch (e) { err = String((e && e.message) || e); }
+     await new Promise((res) => setTimeout(res, a ? 800 : 300));
+     if (part && part.fid) {
+-      for (const k of [...TGCACHE.keys()]) if (k.endsWith(":" + part.fid)) TGCACHE.delete(k);
+-      try { const nu = await tgUrl(CURENV, part.fid, part.bot); if (nu) u = nu; } catch (_) {}
++      const drop = [part.fid, ...Object.values(part.fids || {})];
++      for (const k of [...TGCACHE.keys()]) if (drop.some((f) => k.endsWith(":" + f))) TGCACHE.delete(k);
++      try { const nu = await tgUrlPart(CURENV, part); if (nu) u = nu; } catch (_) {}
+     }
+   }
+   throw new Error("part " + i + " " + err);
+@@ -323,7 +353,7 @@ function sliceStream(env, parts, start, end) {
+   const CH = 4194304, FIRST = 1048576, PAR = 4;
+   const urls = new Map();
+   const urlOf = async (i) => {
+-    if (!urls.has(i)) urls.set(i, parts[i].url || tgUrl(env, parts[i].fid, parts[i].bot));
++    if (!urls.has(i)) urls.set(i, parts[i].url || tgUrlPart(env, parts[i]));
+     return urls.get(i);
+   };
+   let planIdx = idx, planPos = skip, budget = end - start + 1, firstChunk = true;
+@@ -370,15 +400,16 @@ async function partsOf(env, ref, withUrls, origin, tok) {
+   const parts = [];
+   for (const p of man.parts) {
+     const o = { i: p.i, file_id: p.file_id, bot: p.bot || 0, size: p.size, sha256: p.sha256 };
++    const alts = p.fids && Object.keys(p.fids).length ? Object.entries(p.fids).map(([b, f]) => [Number(b), f]) : null;
+     if (withUrls) {
+       // Hand back a URL on this worker that resolves lazily, one getFile per part when the player asks
+       // for that part. Resolving every part here costs one subrequest each and a big file (76+ parts)
+       // blows the per-invocation subrequest limit, which takes playback down for every large video.
+       if (origin && tok) {
+         o.url = origin + "/s?ref=" + encodeURIComponent("tg://" + chat + "/" + p.file_id) +
+-          "&t=" + encodeURIComponent(tok);
++          "&t=" + encodeURIComponent(tok) + (alts ? "&a=" + encodeURIComponent(JSON.stringify(alts)) : "");
+       } else {
+-        const u = await tgUrl(env, p.file_id, p.bot || 0);
++        const u = await tgUrlPart(env, { fid: p.file_id, bot: p.bot || 0, fids: p.fids });
+         if (!u) throw new Error("part " + p.i + " not resolvable");
+         o.url = u;
+       }
+@@ -689,7 +720,8 @@ export default {
+       let who;
+       const T0 = Date.now();
+       let partsP = null;
+-      const getParts = () => partsP || (partsP = tgFile(env, ref));
++      const alts = parseAlts(u.searchParams.get("a"));
++      const getParts = () => partsP || (partsP = tgFile(env, ref, alts));
+       const headP = headGet(env, ref);       // KV: first 1 MB of the file, so playback starts with no Telegram call
+       try { who = await checkUser(u.searchParams.get("t")); }
+       catch (e) { return deny("verifier_unavailable: " + String((e && e.message) || e), 502); }
+@@ -704,7 +736,7 @@ export default {
+           getParts().catch(() => {});
+           parts = await getParts();
+           if (!parts || !parts.length) return deny("not_found", 404);
+-          if (!parts[0].url) { try { await tgUrl(env, parts[0].fid, parts[0].bot); } catch (_) {} }
++          if (!parts[0].url) { try { await tgUrlPart(env, parts[0]); } catch (_) {} }
+           total = parts.reduce((a, p) => a + p.size, 0);
+         }
+         const tParts = Date.now() - T0;
+-- 
+2.34.1
+

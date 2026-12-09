@@ -1,0 +1,3024 @@
+From 18a2747935b59c90568e4bb5ff484c3ad0901e89 Mon Sep 17 00:00:00 2001
+From: filmko-agent <agent@filmko.app>
+Date: Mon, 7 Dec 2026 09:30:06 +0200
+Subject: [PATCH 01/16] home: responsive hero height (width-based) and tighter
+ top spacing under the header
+
+---
+ app/src/main/java/com/filmko/app/HeroSlider.kt | 11 +++++++++--
+ app/src/main/java/com/filmko/app/Home.kt       |  5 +++--
+ 2 files changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/HeroSlider.kt b/app/src/main/java/com/filmko/app/HeroSlider.kt
+index bc4a2ed..32d7ae9 100644
+--- a/app/src/main/java/com/filmko/app/HeroSlider.kt
++++ b/app/src/main/java/com/filmko/app/HeroSlider.kt
+@@ -164,7 +164,14 @@ fun HeroSlider(items: List<Title>, o: HomeOpts, lite: Boolean, nav: Nav) {
+         }
+     }
+ 
+-    val h = if (si.wide) 250.dp else 186.dp
++    // الارتفاع بيتحسب من عرض الشاشة بدل رقم ثابت: الكارت مايبقاش عملاق على الموبايل الصغير
++    // ولا صغير على التابلت. نفس النسبة على كل الأجهزة.
++    val h = when {
++        si.tv -> 300.dp
++        si.widthDp >= 840 -> 250.dp
++        si.widthDp >= 600 -> 214.dp
++        else -> (si.widthDp * 0.40f).dp.coerceIn(150.dp, 190.dp)
++    }
+     Column(Modifier.fillMaxWidth()) {
+         HorizontalPager(
+             state = pager,
+@@ -178,7 +185,7 @@ fun HeroSlider(items: List<Title>, o: HomeOpts, lite: Boolean, nav: Nav) {
+         }
+         if (n > 1) {
+             Row(
+-                Modifier.fillMaxWidth().padding(top = 8.dp),
++                Modifier.fillMaxWidth().padding(top = 6.dp),
+                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+             ) {
+                 repeat(n) { i ->
+diff --git a/app/src/main/java/com/filmko/app/Home.kt b/app/src/main/java/com/filmko/app/Home.kt
+index a4af547..ea77df2 100644
+--- a/app/src/main/java/com/filmko/app/Home.kt
++++ b/app/src/main/java/com/filmko/app/Home.kt
+@@ -152,7 +152,8 @@ fun HomeScreen(nav: Nav, startSel: Int = -1) {
+                             else Icon(Icons.Default.Person, contentDescription = "حسابي", tint = Color(0xAAFFFFFF), modifier = Modifier.size(26.dp))
+                         }
+                     }
+-                    Spacer(Modifier.height(10.dp))
++                    // المسافة تحت الهيدر بتتقلّص على الموبايل وبتفضل مريحة على الشاشات العريضة
++                    Spacer(Modifier.height(if (si.wide) 10.dp else 6.dp))
+                     if (o.search) OutlinedTextField(
+                         value = q, onValueChange = { q = it },
+                         placeholder = { Text("ابحث عن فيلم أو مسلسل أو ممثل...") },
+@@ -163,7 +164,7 @@ fun HomeScreen(nav: Nav, startSel: Int = -1) {
+                         singleLine = true, shape = RoundedCornerShape(28.dp),
+                         modifier = Modifier.fillMaxWidth()
+                     )
+-                    Spacer(Modifier.height(8.dp))
++                    Spacer(Modifier.height(if (si.wide) 8.dp else 4.dp))
+                 }
+             }
+             if (loaded && (if (showRows) (if (o.rows) rows.isEmpty() else slides.isEmpty()) else list.isEmpty())) {
+-- 
+2.34.1
+
+
+From 56a5034078599a7ea07d987ab9ca1a727f45f83e Mon Sep 17 00:00:00 2001
+From: filmko-agent <agent@filmko.app>
+Date: Mon, 7 Dec 2026 09:30:34 +0200
+Subject: [PATCH 02/16] home: build poster image requests once per card instead
+ of per recomposition (scroll allocations)
+
+---
+ app/src/main/java/com/filmko/app/HeroSlider.kt | 8 ++++++--
+ app/src/main/java/com/filmko/app/Home.kt       | 8 +++++++-
+ 2 files changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/HeroSlider.kt b/app/src/main/java/com/filmko/app/HeroSlider.kt
+index 32d7ae9..ead179a 100644
+--- a/app/src/main/java/com/filmko/app/HeroSlider.kt
++++ b/app/src/main/java/com/filmko/app/HeroSlider.kt
+@@ -213,6 +213,11 @@ private fun HeroSlide(t: Title, o: HomeOpts, lite: Boolean, wide: Boolean, onCli
+     val isNew = remember(t.createdAt) { System.currentTimeMillis() - t.createdAt < 7L * 24 * 3600 * 1000 }
+     val pw = if (lite) 200 else 300
+     val ph = if (lite) 300 else 450
++    // طلب الصورة مرة واحدة بدل بنائه في كل إعادة رسم للشريحة
++    val req = remember(t.poster, pw, ph) {
++        ImageRequest.Builder(ctx).data(t.poster.ifBlank { null }).size(pw, ph)
++            .allowHardware(false).crossfade(false).build()
++    }
+ 
+     Box(
+         Modifier.fillMaxSize().tvFocus(shape).clip(shape)
+@@ -228,8 +233,7 @@ private fun HeroSlide(t: Title, o: HomeOpts, lite: Boolean, wide: Boolean, onCli
+                     .background(C.Card).border(1.dp, base.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+             ) {
+                 AsyncImage(
+-                    model = ImageRequest.Builder(ctx).data(t.poster.ifBlank { null }).size(pw, ph)
+-                        .allowHardware(false).crossfade(false).build(),
++                    model = req,
+                     contentDescription = t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                     onSuccess = { s ->
+                         if (o.tint && !lite && HeroColor.cached(t.poster) == null) {
+diff --git a/app/src/main/java/com/filmko/app/Home.kt b/app/src/main/java/com/filmko/app/Home.kt
+index ea77df2..a69381a 100644
+--- a/app/src/main/java/com/filmko/app/Home.kt
++++ b/app/src/main/java/com/filmko/app/Home.kt
+@@ -229,11 +229,17 @@ fun HomeScreen(nav: Nav, startSel: Int = -1) {
+ fun TitleCard(t: Title, onClick: () -> Unit) {
+     val ctx = LocalContext.current
+     val isNew = remember(t.createdAt) { System.currentTimeMillis() - t.createdAt < 7L * 24 * 3600 * 1000 }
++    // طلب الصورة بيتعمل مرة واحدة لكل بوستر: بناؤه جوه الـrecomposition كان بيخصّص كائنات جديدة
++    // مع كل إطار أثناء السكرول، وبيخلي Coil يعيد المطابقة بدل ما ياخد الصورة من الكاش.
++    val req = remember(t.poster) {
++        ImageRequest.Builder(ctx).data(Perf.posterUrl(ctx, t.poster))
++            .size(Perf.posterW(ctx), Perf.posterH(ctx)).crossfade(false).build()
++    }
+     Column(Modifier.tvFocus(RoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
+         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(C.Card)) {
+             AsyncImage(
+                 // البوستر معروض بعرض ~120dp: نطلب نسخه أصغر (w300 بدل w500) = بايتات أقل لكل كارت
+-                model = ImageRequest.Builder(ctx).data(Perf.posterUrl(ctx, t.poster)).size(Perf.posterW(ctx), Perf.posterH(ctx)).crossfade(false).build(),
++                model = req,
+                 contentDescription = t.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+             )
+             // شارات صغيرة وخفيفة في الأركان بحيث لا تغطي وجوه البوستر
+-- 
+2.34.1
+
+
+From 7bb6313b712673dac07184f5094453af631d5ade Mon Sep 17 00:00:00 2001
+From: filmko-agent <agent@filmko.app>
+Date: Mon, 7 Dec 2026 09:31:08 +0200
+Subject: [PATCH 03/16] system: pool-backed token cards for GitHub and
+ Telegram, auto-verify on add, in-panel dead-token line; home: frame meter
+
+---
+ .../main/java/com/filmko/app/FrameMeter.kt    | 64 +++++++++++++++++++
+ app/src/main/java/com/filmko/app/Home.kt      |  6 ++
+ app/src/main/java/com/filmko/app/PoolCard.kt  |  9 ++-
+ app/src/main/java/com/filmko/app/SystemV2.kt  | 42 ++++++++----
+ 4 files changed, 106 insertions(+), 15 deletions(-)
+ create mode 100644 app/src/main/java/com/filmko/app/FrameMeter.kt
+
+diff --git a/app/src/main/java/com/filmko/app/FrameMeter.kt b/app/src/main/java/com/filmko/app/FrameMeter.kt
+new file mode 100644
+index 0000000..bb566bc
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/FrameMeter.kt
+@@ -0,0 +1,64 @@
++package com.filmko.app
++
++import android.util.Log
++import android.view.Choreographer
++
++/**
++ * مقياس سلاسة السكرول في الرئيسية.
++ * - بيشتغل بس وانت على شاشة الرئيسية، وبيقف أول ما تسيبها.
++ * - بيقيس الفرق بين كل إطار واللي بعده: الوسيط p50، والـp95، وأطول إطار، ونسبة الإطارات المتقطعة.
++ * - مفيش أي واجهة ولا شارة ولا صلاحية جديدة: النتيجة بتتكتب في سجل التطبيق (DevLog) وفي Logcat.
++ * - سقف للتسجيل عشان ماياكلش ذاكرة لو المستخدم قعد على الرئيسية كتير.
++ */
++object FrameMeter {
++    private const val TAG = "FrameMeter"
++    private const val MAX_SAMPLES = 6000            // ~دقيقتين على 60 هرتز
++    private const val JANKY_NS = 25_000_000L        // 25 مللي: أطول من إطار ونص على 60 هرتز
++
++    private val samples = LongArray(MAX_SAMPLES)
++    private var n = 0
++    private var lastNs = 0L
++    private var running = false
++
++    private val cb = object : Choreographer.FrameCallback {
++        override fun doFrame(frameTimeNanos: Long) {
++            if (!running) return
++            val prev = lastNs
++            lastNs = frameTimeNanos
++            if (prev > 0L && n < MAX_SAMPLES) samples[n++] = frameTimeNanos - prev
++            if (n < MAX_SAMPLES) Choreographer.getInstance().postFrameCallback(this)
++        }
++    }
++
++    fun start() {
++        if (running) return
++        running = true
++        n = 0
++        lastNs = 0L
++        try { Choreographer.getInstance().postFrameCallback(cb) } catch (_: Throwable) { running = false }
++    }
++
++    /** يوقف التسجيل ويرجّع سطر الأرقام (وبيكتبه في سجل التطبيق). فاضي لو العينة صغيرة. */
++    fun stop(): String {
++        running = false
++        try { Choreographer.getInstance().removeFrameCallback(cb) } catch (_: Throwable) {}
++        if (n < 10) return ""
++        val a = samples.copyOf(n)
++        java.util.Arrays.sort(a)
++        fun ms(x: Long) = x / 1_000_000.0
++        val p50 = ms(a[(n * 50) / 100])
++        val p95 = ms(a[(n * 95) / 100])
++        val worst = ms(a[n - 1])
++        var janky = 0
++        for (i in 0 until n) if (a[i] > JANKY_NS) janky++
++        val pct = janky * 100.0 / n
++        val line = String.format(
++            java.util.Locale.US,
++            "سكرول الرئيسية: p50 %.1f مللي · p95 %.1f مللي · أطول إطار %.1f مللي · متقطع %.1f%% من %d إطار",
++            p50, p95, worst, pct, n
++        )
++        Log.i(TAG, line)
++        try { DevLog.event("scroll", line) } catch (_: Throwable) {}
++        return line
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/Home.kt b/app/src/main/java/com/filmko/app/Home.kt
+index a69381a..7c6061f 100644
+--- a/app/src/main/java/com/filmko/app/Home.kt
++++ b/app/src/main/java/com/filmko/app/Home.kt
+@@ -127,6 +127,12 @@ fun HomeScreen(nav: Nav, startSel: Int = -1) {
+     val tg = (cfg["telegramUrl"] as? String).orEmpty()
+     val tgOn = cfg["telegramEnabled"] == true && tg.isNotBlank()
+ 
++    // مقياس السلاسة: شغال بس وانت على الرئيسية، وبيوقف ويسجل الأرقام في سجل التطبيق أول ما تسيبها
++    androidx.compose.runtime.DisposableEffect(Unit) {
++        FrameMeter.start()
++        onDispose { FrameMeter.stop() }
++    }
++
+     Box(Modifier.fillMaxSize()) {
+         LazyVerticalGrid(
+             columns = GridCells.Adaptive(si.cell),
+diff --git a/app/src/main/java/com/filmko/app/PoolCard.kt b/app/src/main/java/com/filmko/app/PoolCard.kt
+index ad36fc4..273bd1b 100644
+--- a/app/src/main/java/com/filmko/app/PoolCard.kt
++++ b/app/src/main/java/com/filmko/app/PoolCard.kt
+@@ -111,7 +111,7 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                         PoolRows.TG -> Field("توكن البوت (من BotFather)", tok, { tok = it.trim() }, secret = true, ltr = true)
+                     }
+                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                        BrandButton("حفظ", {
++                        BrandButton("تحقق وأضف", {
+                             scope.launch {
+                                 msg = "…"
+                                 if (r.kind == PoolRows.GH) {
+@@ -125,7 +125,12 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                                     if (pub.isNotBlank()) PoolRows.setField(r.id, "PUBLIC", pub)
+                                 }
+                                 msg = if (tok.isNotBlank()) PoolRows.setToken(r.id, tok) else "✓ اتحفظ"
+-                                if (msg.startsWith("✓")) { tok = ""; kid = ""; sec = ""; edit = false }
++                                // التوكن بيتحقق ويتظبط لوحده بعد الحفظ: مفيش خطوة تانية على المستخدم
++                                if (msg.startsWith("✓") && tok.isNotBlank()) {
++                                    tok = ""
++                                    msg = PoolRows.verify(r.id)
++                                }
++                                if (msg.startsWith("✓")) { kid = ""; sec = ""; edit = false }
+                                 tick++
+                             }
+                         }, h = 40.dp, enabled = !busy)
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index f3d77e4..d1bab9c 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -147,7 +147,25 @@ fun SystemV2() {
+     var sub by remember { mutableIntStateOf(0) }
+     val names = listOf("GitHub", "المرايا", "تيليجرام")
+     val token = remember { Integ.get(Integ.VIDLINK).key }
++    // صفوف التوكنات: مصدر واحد للحالة (شغال/محتاج مراجعة) للشريط اللي فوق
++    val poolRows by PoolRows.rows.collectAsState()
++    LaunchedEffect(Unit) { try { PoolRows.load() } catch (_: Exception) {} }
+     Column(Modifier.fillMaxSize()) {
++        // إشعار خفيف: بيظهر بس جوه الإدارة، وبيختفي لوحده أول ما التوكن يرجع شغال. الضغط بيوديك عليه
++        val dead = poolRows.filter { it.hasToken && !it.ready }
++        if (dead.isNotEmpty()) {
++            val first = dead.first()
++            Row(
++                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
++                    .clip(RoundedCornerShape(12.dp)).background(C.Card2)
++                    .clickable { sub = when (first.kind) { PoolRows.TG -> 2; PoolRows.S3 -> 1; else -> 0 } }
++                    .padding(horizontal = 10.dp, vertical = 8.dp),
++                verticalAlignment = Alignment.CenterVertically
++            ) {
++                Text("⚠", color = C.Red, fontSize = 13.sp)
++                Text("  ${dead.size} توكن محتاج مراجعة — اضغط تروح له", fontSize = 12.sp, color = C.Soft)
++            }
++        }
+         Row(
+             Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+             horizontalArrangement = Arrangement.spacedBy(6.dp)
+@@ -198,21 +216,15 @@ fun SystemV2() {
+                                 }
+                             }
+                         }
+-                        WorkStep(3, "تحقق وإضافة") {
+-                            BrandButton(if (pbusy) "شغال…" else "تحقق وأضف", {
+-                                if (!pbusy && tk.isNotBlank()) pscope.launch {
+-                                    pbusy = true; pout = "بيتحقق…"
+-                                    pout = try { JobProvision.run(tk.trim()) { pout = it } } catch (e: Exception) { "✗ " + friendlyErr(e) }
+-                                    if (pout.contains("✓ جاهز:")) tk = ""
+-                                    pbusy = false
+-                                }
+-                            }, h = 36.dp)
+-                        }
+                         WorkMsg(pout)
+                         WorkStatus(if (nSaved > 0) "✓ $nSaved مستودع شغال" else "مفيش مستودع شغال لسه", nSaved > 0)
+                         SvcStatus("gh")
+-                        WorkListTitle("الشغال دلوقتي")
+-                        SourcesCard(Sources.VIDEO, "مستودعات الفيديو", showAdd = false, compact = true)
++                        WorkListTitle("التوكنات المضافة")
++                        PoolCard(
++                            PoolRows.GH, "توكنات GitHub",
++                            "كل توكن بيرفع لنفسه ويظبط مستودعه لوحده. كل اللي مفعّل بياخد شغل في نفس الوقت، ولو واحد وقع نصيبه بيتوزع على الباقي. مفيش أساسي ومفيش بديل.",
++                            "+ توكن جديد"
++                        )
+                     }
+                     // المرايا: مرايات GitHub الجديدة والقديمة
+                     1 -> {
+@@ -249,7 +261,11 @@ fun SystemV2() {
+                     }
+                     // التحميلات: مزودين التحميل بس — مفيش GitHub ولا تيليجرام هنا (دول في تبويبهم)
+                     // تيليجرام: بوت + قناة، بنفس شكل باقي الأقسام
+-                    3 -> TelegramPanel()
++                    2 -> PoolCard(
++                        PoolRows.TG, "بوتات القناة",
++                        "ضيف بوتات القناة. كل بوت بيرفع لوحده، وكل بوت زيادة بيرفع حد الرفع. الأجزاء بتتقسم عليهم بالترتيب، ولو بوت وقع الباقي بيكمّل.",
++                        "+ بوت جديد"
++                    )
+                     4 -> ProvidersPanel()
+                     // الباقي (مش بيوصل له حد): شاشة تيليجرام القديمة، سايبة الكود بس مش معروضة
+                     else -> {
+-- 
+2.34.1
+
+
+From 443284fb3868455b9db2e06e923f01e58f8a9245 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.local>
+Date: Mon, 7 Dec 2026 09:31:58 +0200
+Subject: [PATCH 04/16] system: one add path per token (no duplicate paste),
+ auto-provision the repo from the token itself, and link every verified GitHub
+ token into the live upload chain; toggle/delete follow it
+
+- GitHub tab: dropped the second paste+provision block; the token cards are the only add path
+- verify: blank or missing repo is created and filled by the token (workflows + secrets), then probed with a real draft release
+- verified token is registered in the Sources upload chain at once; switch off / delete removes it there too
+- PoolCard: verify reads the pasted token before the field is cleared
+- token count on the tab comes from the same rows shown, not the old store
+---
+ app/src/main/java/com/filmko/app/PoolCard.kt | 12 ++--
+ app/src/main/java/com/filmko/app/PoolRows.kt | 58 ++++++++++++++++++--
+ app/src/main/java/com/filmko/app/SystemV2.kt | 28 +---------
+ 3 files changed, 62 insertions(+), 36 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/PoolCard.kt b/app/src/main/java/com/filmko/app/PoolCard.kt
+index 273bd1b..4c15d31 100644
+--- a/app/src/main/java/com/filmko/app/PoolCard.kt
++++ b/app/src/main/java/com/filmko/app/PoolCard.kt
+@@ -98,8 +98,9 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                 if (edit) {
+                     when (r.kind) {
+                         PoolRows.GH -> {
+-                            Field("المستودع (owner/repo)", repo, { repo = it.trim() }, ltr = true)
+-                            Field("التوكن (Contents: write)", tok, { tok = it.trim() }, secret = true, ltr = true)
++                            Field("التوكن (repo + workflow)", tok, { tok = it.trim() }, secret = true, ltr = true)
++                            Field("المستودع (owner/repo) — اختياري", repo, { repo = it.trim() }, ltr = true)
++                            Text("سيب المستودع فاضي لو مش عايز تحدد واحد — التوكن هيعمل مستودعه ويظبطه لوحده.", fontSize = 11.sp, color = C.Muted)
+                         }
+                         PoolRows.S3 -> {
+                             Field("عنوان المخزن (https://...)", ep, { ep = it.trim() }, ltr = true)
+@@ -124,11 +125,12 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                                     if (sec.isNotBlank()) PoolRows.setField(r.id, "SECRET", sec)
+                                     if (pub.isNotBlank()) PoolRows.setField(r.id, "PUBLIC", pub)
+                                 }
+-                                msg = if (tok.isNotBlank()) PoolRows.setToken(r.id, tok) else "✓ اتحفظ"
++                                val pasted = tok
++                                msg = if (pasted.isNotBlank()) PoolRows.setToken(r.id, pasted) else "✓ اتحفظ"
+                                 // التوكن بيتحقق ويتظبط لوحده بعد الحفظ: مفيش خطوة تانية على المستخدم
+-                                if (msg.startsWith("✓") && tok.isNotBlank()) {
+-                                    tok = ""
++                                if (msg.startsWith("✓") && pasted.isNotBlank()) {
+                                     msg = PoolRows.verify(r.id)
++                                    if (msg.startsWith("✓")) tok = ""
+                                 }
+                                 if (msg.startsWith("✓")) { kid = ""; sec = ""; edit = false }
+                                 tick++
+diff --git a/app/src/main/java/com/filmko/app/PoolRows.kt b/app/src/main/java/com/filmko/app/PoolRows.kt
+index 72ee31f..59f3a31 100644
+--- a/app/src/main/java/com/filmko/app/PoolRows.kt
++++ b/app/src/main/java/com/filmko/app/PoolRows.kt
+@@ -188,15 +188,32 @@ object PoolRows {
+ 
+     suspend fun setOn(id: String, on: Boolean): String {
+         val r = patch { m -> m[f(id, "ON")] = if (on) "1" else "0" }
+-        if (r.startsWith("✓")) load()
++        if (r.startsWith("✓")) {
++            load()
++            // إيقاف أو تشغيل الصف بيمشي على سلسلة الرفع في نفس اللحظة
++            if (rows.value.firstOrNull { it.id == id }?.kind == GH) linkGh(id, rowName(id), on)
++        }
+         return r
+     }
+ 
++    private fun rowName(id: String): String = rows.value.firstOrNull { it.id == id }?.name.orEmpty()
++
+     suspend fun remove(id: String): String {
++        val tok = field(id, "TOKEN").orEmpty()
++        val kind = rows.value.firstOrNull { it.id == id }?.kind
+         val r = patch { m ->
+             for (k in listOf("KIND", "NAME", "ON", "TOKEN", "REPO", "ENDPOINT", "BUCKET", "KEYID", "SECRET", "PUBLIC", "CHAT", "USER")) m.remove(f(id, k))
+         }
+-        if (r.startsWith("✓")) load()
++        if (r.startsWith("✓")) {
++            load()
++            // حذف الصف بيشيل التوكن من سلسلة الرفع كمان — مفيش توكن شغال من غير صف
++            if (kind == GH && tok.isNotBlank()) {
++                try {
++                    try { Sources.loadAll() } catch (_: Exception) {}
++                    Sources.items(Sources.VIDEO).firstOrNull { it.key == tok }?.let { Sources.remove(Sources.VIDEO, it.id) }
++                } catch (_: Exception) {}
++            }
++        }
+         return r
+     }
+ 
+@@ -223,6 +240,22 @@ object PoolRows {
+ 
+     // ------------------------------------------------------------ التحقق: كتابة بايت حقيقي وقراءته
+ 
++    /**
++     * ربط صف GitHub بسلسلة الرفع الفعلية (Sources) — دي اللي المهام بتقرا منها.
++     * من غير الربط ده التوكن بيتحفظ ويتحقق منه ومحدش بيستخدمه.
++     */
++    private suspend fun linkGh(id: String, name: String, enabled: Boolean) {
++        try {
++            val tok = field(id, "TOKEN") ?: return
++            val repo = field(id, "REPO").orEmpty()
++            if (repo.isBlank()) return
++            try { Sources.loadAll() } catch (_: Exception) {}
++            val ex = Sources.items(Sources.VIDEO).firstOrNull { it.key == tok }
++            if (ex == null) Sources.add(Sources.VIDEO, name.ifBlank { repo }, tok, mapOf("repo" to repo))
++            else Sources.update(Sources.VIDEO, ex.copy(extra = ex.extra + ("repo" to repo), enabled = enabled))
++        } catch (_: Exception) {}
++    }
++
+     suspend fun verify(id: String): String {
+         val m = readMap() ?: return "✗ مستند الأماكن مش مقروء — تحقق مستحيل من غير ما نقرا التوكن"
+         val row = rowOf(m, id)
+@@ -237,14 +270,24 @@ object PoolRows {
+     // ---- GitHub: نعمل إصدار مسودة حقيقي، نقراه، ونمسحه. الكتابة والقراءة والمسح كلهم حقيقيين
+     private suspend fun verifyGh(r: Row): String = withContext(Dispatchers.IO) {
+         val tok = field(r.id, "TOKEN") ?: return@withContext "✗ التوكن مش متحفظ"
+-        val repo = r.repo
+-        if (repo.isBlank()) return@withContext "✗ اكتب المستودع بالشكل owner/repo"
+-        if (!Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo)) return@withContext "✗ اسم المستودع غلط — الشكل owner/repo"
++        var repo = r.repo
++        if (repo.isNotBlank() && !Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo)) return@withContext "✗ اسم المستودع غلط — الشكل owner/repo"
+         val h = mapOf("Authorization" to "Bearer $tok", "Accept" to "application/vnd.github+json")
+         val who = Http.call("GET", "https://api.github.com/user", h)
+         if (who.code == 401) return@withContext "✗ التوكن باظ أو اتشال (401)"
+         if (who.code != 200) return@withContext "✗ GitHub مردش على فحص التوكن (${who.code})"
+         val login = try { JSONObject(who.body).optString("login") } catch (_: Exception) { "" }
++        // مستودع فاضي أو مش موجود: التوكن بيجهّز مستودعه كله بنفسه (إنشاء + ملفات + أسرار) — مفيش خطوة على المستخدم
++        if (repo.isBlank() || Http.call("GET", "https://api.github.com/repos/$repo", h).code == 404) {
++            val prov = try { JobProvision.run(tok) } catch (e: Exception) { "✗ " + friendlyErr(e) }
++            val made = Regex("✓ جاهز:\\s*(\\S+/\\S+)").find(prov)?.groupValues?.get(1).orEmpty()
++            if (made.isBlank()) {
++                val why = prov.lines().lastOrNull { it.startsWith("✗") }?.removePrefix("✗ ")?.trim().orEmpty()
++                return@withContext "✗ التجهيز ما كملش: " + why.ifBlank { "شوف رسالة GitHub" }
++            }
++            setField(r.id, "REPO", made)
++            repo = made
++        }
+         val rep = Http.call("GET", "https://api.github.com/repos/$repo", h)
+         if (rep.code == 404) return@withContext "✗ المستودع $repo مش موجود أو التوكن مش شايفه (404)"
+         if (rep.code != 200) return@withContext "✗ تعذر قراءة المستودع (${rep.code})"
+@@ -260,11 +303,14 @@ object PoolRows {
+         val seen = back.code == 200 && runCatching { JSONObject(back.body).optString("tag_name") }.getOrNull() == tag
+         val del = Http.call("DELETE", "https://api.github.com/repos/$repo/releases/$relId", h)
+         val clean = del.code in 200..299
+-        return@withContext when {
++        val res = when {
+             !seen -> "✗ كتبنا على $repo بس القراءة رجعت حاجة تانية — مش هعتمد عليه"
+             !clean -> "⚠ الكتابة والقراءة شغالين على $repo، بس مسح المسودة فشل (${del.code}) — امسحها من GitHub باسم $tag"
+             else -> "✓ $repo شغال بتوكن $login: كتبنا مسودة إصدار وقريناها ومسحناها"
+         }
++        // التوكن المتحقق منه بيدخل سلسلة الرفع في نفس اللحظة — من غير ما حد يضيفه تاني
++        if (res.startsWith("✓") || res.startsWith("⚠")) linkGh(r.id, r.name, r.on)
++        return@withContext res
+     }
+ 
+     // ---- Telegram: getMe، إيجاد الشات، رسالة تجريبية، قراءتها، مسحها، وتأكيد صلاحية الأدمن
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index d1bab9c..51dbca0 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -188,36 +188,14 @@ fun SystemV2() {
+                     // GitHub: إنشاء سريع، ربط التوكن، تحقق وإضافة، وبعدهم اللي شغال فعلًا
+                     0 -> {
+                         val gctx = LocalContext.current
+-                        val nSaved = Sources.items(Sources.VIDEO).count { it.key.isNotBlank() }
+-                        var tk by remember { mutableStateOf("") }
+-                        var pout by remember { mutableStateOf("") }
+-                        var pbusy by remember { mutableStateOf(false) }
+-                        val pscope = rememberCoroutineScope()
++                        // العدد من نفس الصفوف اللي تحت — مفيش عدّاد على قاعدة تانية
++                        val nSaved = poolRows.count { it.kind == PoolRows.GH && it.hasToken && it.ready }
+                         WorkStep(1, "إنشاء سريع") {
+                             GhostButton("افتح صفحة التوكن", {
+                                 gctx.openUrl("https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo&description=filmko&default_expires_at=none")
+                             }, h = 36.dp)
+                         }
+-                        WorkStep(2, "ربط التوكن") {
+-                            Text(if (tk.isBlank()) "الصق تحت" else "جاهز", fontSize = 12.sp, color = C.Muted)
+-                        }
+-                        Field("توكن GitHub", tk, { tk = it.trim() }, secret = true)
+-                        // التجهيز بيبدأ لوحده أول ما التوكن يتلصق كامل — مفيش زرار يتضغط
+-                        LaunchedEffect(tk) {
+-                            val t = tk.trim()
+-                            val looksOk = (t.startsWith("ghp_") && t.length >= 40) || (t.startsWith("github_pat_") && t.length >= 60)
+-                            if (looksOk && !pbusy) {
+-                                kotlinx.coroutines.delay(600)
+-                                if (tk.trim() == t) {
+-                                    pbusy = true; pout = "بيتحقق ويجهّز…"
+-                                    pout = try { JobProvision.run(t) { pout = it } } catch (e: Exception) { "✗ " + friendlyErr(e) }
+-                                    if (pout.contains("✓ جاهز:")) tk = ""
+-                                    pbusy = false
+-                                }
+-                            }
+-                        }
+-                        WorkMsg(pout)
+-                        WorkStatus(if (nSaved > 0) "✓ $nSaved مستودع شغال" else "مفيش مستودع شغال لسه", nSaved > 0)
++                        WorkStatus(if (nSaved > 0) "✓ $nSaved توكن شغال" else "مفيش توكن شغال لسه", nSaved > 0)
+                         SvcStatus("gh")
+                         WorkListTitle("التوكنات المضافة")
+                         PoolCard(
+-- 
+2.34.1
+
+
+From 885f99855dd5ea3d9f6b583f1a04e8a23be45b3f Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.local>
+Date: Mon, 7 Dec 2026 09:35:15 +0200
+Subject: [PATCH 05/16] =?UTF-8?q?system:=20real=20GitLab=20mirrors,=20?=
+ =?UTF-8?q?=D8=A7=D9=84=D9=85=D8=B1=D8=A7=D9=8A=D8=A7=20as=20its=20own=20l?=
+ =?UTF-8?q?ist=20(GitHub=20+=20GitLab),=20dead-token=20strip=20and=20admin?=
+ =?UTF-8?q?=20messages=20fixed,=20upload=20fleet=20written=20to=20a=20repo?=
+ =?UTF-8?q?=20secret?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- PoolRows: new kinds mgh (GitHub mirror) and gl (GitLab mirror). المرايا is now its own list, not the upload accounts
+- GitLab: verify with GET /user, create the project when missing (public, readme), real write+delete probe, then register
+- mirrors are written as one secret MIRROR_REPOS (owner/repo=token and gl:namespace/project=token); toggle and delete rewrite it
+- upload tokens are written to the GH_FLEET_ADMIN secret so the worker stops needing Firestore for the fleet list
+- Chat: the support strip shows only while a message is unread and clears when opened; admin sends are stored encrypted (e) with a plain fallback
+- workflows (assets): mirror_push handles GitLab through the API, mirror_sync restores from GitLab, no pipelines run on GitLab
+---
+ app/src/main/assets/enc.yml                   |  35 ++++--
+ app/src/main/assets/fetch.yml                 |  35 ++++--
+ app/src/main/assets/mirror_sync.yml           |  65 ++++++++++--
+ app/src/main/java/com/filmko/app/Chat.kt      |  15 ++-
+ app/src/main/java/com/filmko/app/Fleet.kt     |  28 +++++
+ app/src/main/java/com/filmko/app/PoolCard.kt  |  15 ++-
+ app/src/main/java/com/filmko/app/PoolRows.kt  | 100 +++++++++++++++++-
+ app/src/main/java/com/filmko/app/SystemV2.kt  |  42 +++-----
+ .../main/java/com/filmko/app/VideoMirror.kt   |  23 ++++
+ 9 files changed, 299 insertions(+), 59 deletions(-)
+ create mode 100644 app/src/main/java/com/filmko/app/Fleet.kt
+
+diff --git a/app/src/main/assets/enc.yml b/app/src/main/assets/enc.yml
+index 459b368..92b923b 100644
+--- a/app/src/main/assets/enc.yml
++++ b/app/src/main/assets/enc.yml
+@@ -78,6 +78,33 @@ jobs:
+ 
+ 
+           # ---- مرايا: نفس الملفات المشفرة على أماكن تانية (فشل أي مرآة لا يوقف العملية) ----
++          # ---- مرآة واحدة: GitHub أو GitLab. GitLab مخزن ونسخة احتياطية بس — مفيش أي pipeline بيتشغل هناك ----
++          gl_enc() { printf '%s' "$1" | sed 's|/|%2F|g'; }
++          mirror_push() {
++            local mr="$1" mt="$2" f="$3" n="$4" tg="$5" api="https://gitlab.com/api/v4" proj pid br code
++            case "$mr" in
++              gl:*)
++                proj="${mr#gl:}"
++                pid=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$(gl_enc "$proj")" | jq -r '.id // empty' 2>/dev/null)
++                [ -n "$pid" ] || { echo "gitlab: $proj not reachable with this token"; return 1; }
++                br=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid" | jq -r '.default_branch // empty' 2>/dev/null)
++                [ -n "$br" ] || br=main
++                { printf '{"branch":"%s","encoding":"base64","commit_message":"filmko mirror %s","content":"' "$br" "$n"; base64 -w0 "$f"; printf '"}'; } > /tmp/gl-upload.json
++                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 600 -X POST -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")")
++                case "$code" in
++                  2*) ;;
++                  *) curl -s -o /dev/null --max-time 600 -X PUT -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")" || return 1 ;;
++                esac
++                echo "https://gitlab.com/$proj/-/raw/$br/flk/$n.flk"
++                ;;
++              *)
++                ( export GH_TOKEN="$mt"
++                  gh release view "$tg" -R "$mr" >/dev/null 2>&1 || gh release create "$tg" -R "$mr" -t "$tg" -n "mirror" >/dev/null 2>&1
++                  gh release upload "$tg" "$f" -R "$mr" --clobber >/dev/null 2>&1 ) || return 1
++                echo "https://github.com/$mr/releases/download/$tg/$n.flk"
++                ;;
++            esac
++          }
+           echo '{}' > "$ID.mirrors.json"
+           for f in ./*.flk; do
+             n="$(basename "$f" .flk)"
+@@ -85,12 +112,8 @@ jobs:
+             if [ -n "${MIRROR_REPOS:-}" ]; then
+               while IFS='=' read -r mr mt; do
+                 if [ -z "$mr" ] || [ -z "$mt" ]; then continue; fi
+-                if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi
+-                if ( export GH_TOKEN="$mt"
+-                     gh release view "$TAG" -R "$mr" >/dev/null 2>&1 || gh release create "$TAG" -R "$mr" -t "$TAG" -n "mirror" >/dev/null 2>&1
+-                     gh release upload "$TAG" "$f" -R "$mr" --clobber >/dev/null 2>&1 ); then
+-                  urls+=("https://github.com/$mr/releases/download/$TAG/$n.flk")
+-                fi
++                case "$mr" in gl:*) ;; *) if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi ;; esac
++                u=$(mirror_push "$mr" "$mt" "$f" "$n" "$TAG") && [ -n "$u" ] && urls+=("$u")
+               done <<< "$MIRROR_REPOS"
+             fi
+             if [ -n "${OBJ_BUCKET:-}" ] && [ -n "${OBJ_ENDPOINT:-}" ] && [ -n "${OBJ_KEY_ID:-}" ] && [ -n "${OBJ_SECRET:-}" ] && [ -n "${OBJ_PUBLIC_BASE:-}" ] && ! isfull s3; then
+diff --git a/app/src/main/assets/fetch.yml b/app/src/main/assets/fetch.yml
+index 05ffc4c..da7d3b4 100644
+--- a/app/src/main/assets/fetch.yml
++++ b/app/src/main/assets/fetch.yml
+@@ -365,6 +365,33 @@ jobs:
+ 
+ 
+           # ---- مرايا: نفس الملفات المشفرة على أماكن تانية (فشل أي مرآة لا يوقف العملية) ----
++          # ---- مرآة واحدة: GitHub أو GitLab. GitLab مخزن ونسخة احتياطية بس — مفيش أي pipeline بيتشغل هناك ----
++          gl_enc() { printf '%s' "$1" | sed 's|/|%2F|g'; }
++          mirror_push() {
++            local mr="$1" mt="$2" f="$3" n="$4" tg="$5" api="https://gitlab.com/api/v4" proj pid br code
++            case "$mr" in
++              gl:*)
++                proj="${mr#gl:}"
++                pid=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$(gl_enc "$proj")" | jq -r '.id // empty' 2>/dev/null)
++                [ -n "$pid" ] || { echo "gitlab: $proj not reachable with this token"; return 1; }
++                br=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid" | jq -r '.default_branch // empty' 2>/dev/null)
++                [ -n "$br" ] || br=main
++                { printf '{"branch":"%s","encoding":"base64","commit_message":"filmko mirror %s","content":"' "$br" "$n"; base64 -w0 "$f"; printf '"}'; } > /tmp/gl-upload.json
++                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 600 -X POST -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")")
++                case "$code" in
++                  2*) ;;
++                  *) curl -s -o /dev/null --max-time 600 -X PUT -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")" || return 1 ;;
++                esac
++                echo "https://gitlab.com/$proj/-/raw/$br/flk/$n.flk"
++                ;;
++              *)
++                ( export GH_TOKEN="$mt"
++                  gh release view "$tg" -R "$mr" >/dev/null 2>&1 || gh release create "$tg" -R "$mr" -t "$tg" -n "mirror" >/dev/null 2>&1
++                  gh release upload "$tg" "$f" -R "$mr" --clobber >/dev/null 2>&1 ) || return 1
++                echo "https://github.com/$mr/releases/download/$tg/$n.flk"
++                ;;
++            esac
++          }
+           echo '{}' > "$ID.mirrors.json"
+           for f in ./*.flk; do
+             n="$(basename "$f" .flk)"
+@@ -372,12 +399,8 @@ jobs:
+             if [ -n "${MIRROR_REPOS:-}" ]; then
+               while IFS='=' read -r mr mt; do
+                 if [ -z "$mr" ] || [ -z "$mt" ]; then continue; fi
+-                if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi
+-                if ( export GH_TOKEN="$mt"
+-                     gh release view "$TAG" -R "$mr" >/dev/null 2>&1 || gh release create "$TAG" -R "$mr" -t "$TAG" -n "mirror" >/dev/null 2>&1
+-                     gh release upload "$TAG" "$f" -R "$mr" --clobber >/dev/null 2>&1 ); then
+-                  urls+=("https://github.com/$mr/releases/download/$TAG/$n.flk")
+-                fi
++                case "$mr" in gl:*) ;; *) if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi ;; esac
++                u=$(mirror_push "$mr" "$mt" "$f" "$n" "$TAG") && [ -n "$u" ] && urls+=("$u")
+               done <<< "$MIRROR_REPOS"
+             fi
+             if [ -n "${OBJ_BUCKET:-}" ] && [ -n "${OBJ_ENDPOINT:-}" ] && [ -n "${OBJ_KEY_ID:-}" ] && [ -n "${OBJ_SECRET:-}" ] && [ -n "${OBJ_PUBLIC_BASE:-}" ] && ! isfull s3; then
+diff --git a/app/src/main/assets/mirror_sync.yml b/app/src/main/assets/mirror_sync.yml
+index 851ed27..d0fd353 100644
+--- a/app/src/main/assets/mirror_sync.yml
++++ b/app/src/main/assets/mirror_sync.yml
+@@ -27,11 +27,39 @@ jobs:
+           # حالة التخزين (من storage_usage.yml): الهدف الممتلئ تقريبًا بيتخطى في الرفع الجديد، والباقي بيكمل
+           gh release download status -R "${GITHUB_REPOSITORY}" -p storage-status.json -O /tmp/st.json --clobber >/dev/null 2>&1 || echo '{}' > /tmp/st.json
+           isfull() { [ "$(jq -r --arg k "$1" '.targets[$k].full // false' /tmp/st.json 2>/dev/null)" = "true" ]; }
++          # ---- مرآة واحدة: GitHub أو GitLab. GitLab مخزن ونسخة احتياطية بس — مفيش أي pipeline بيتشغل هناك ----
++          gl_enc() { printf '%s' "$1" | sed 's|/|%2F|g'; }
++          mirror_push() {
++            local mr="$1" mt="$2" f="$3" n="$4" tg="$5" api="https://gitlab.com/api/v4" proj pid br code
++            case "$mr" in
++              gl:*)
++                proj="${mr#gl:}"
++                pid=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$(gl_enc "$proj")" | jq -r '.id // empty' 2>/dev/null)
++                [ -n "$pid" ] || { echo "gitlab: $proj not reachable with this token"; return 1; }
++                br=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid" | jq -r '.default_branch // empty' 2>/dev/null)
++                [ -n "$br" ] || br=main
++                { printf '{"branch":"%s","encoding":"base64","commit_message":"filmko mirror %s","content":"' "$br" "$n"; base64 -w0 "$f"; printf '"}'; } > /tmp/gl-upload.json
++                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 600 -X POST -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")")
++                case "$code" in
++                  2*) ;;
++                  *) curl -s -o /dev/null --max-time 600 -X PUT -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")" || return 1 ;;
++                esac
++                echo "https://gitlab.com/$proj/-/raw/$br/flk/$n.flk"
++                ;;
++              *)
++                ( export GH_TOKEN="$mt"
++                  gh release view "$tg" -R "$mr" >/dev/null 2>&1 || gh release create "$tg" -R "$mr" -t "$tg" -n "mirror" >/dev/null 2>&1
++                  gh release upload "$tg" "$f" -R "$mr" --clobber >/dev/null 2>&1 ) || return 1
++                echo "https://github.com/$mr/releases/download/$tg/$n.flk"
++                ;;
++            esac
++          }
+           REPO="${{ github.repository }}"
+           # المرحلة 1 (ترميم): أي ملف مشفّر موجود على مرآة وناقص من الأساسي بيرجع للأساسي. بعدها المرحلة 2 بتوزّعه على الباقي (مرآة لمرآة)
+           if [ -n "${MIRROR_REPOS:-}" ]; then
+             while IFS='=' read -r mr mt; do
+               if [ -z "$mr" ] || [ -z "$mt" ]; then continue; fi
++              case "$mr" in gl:*) continue ;; esac
+               mtags="$(GH_TOKEN="$mt" gh release list -R "$mr" --limit 1000 --json tagName -q '.[].tagName' 2>/dev/null | grep '^v-' || true)"
+               for tag in $mtags; do
+                 pnames="$(gh release view "$tag" -R "$REPO" --json assets -q '.assets[].name' 2>/dev/null || true)"
+@@ -47,6 +75,34 @@ jobs:
+               done
+             done <<< "$MIRROR_REPOS"
+           fi
++          # ترميم من مرايا GitLab: أي ملف مشفّر موجود هناك وناقص من الأساسي بيرجع للأساسي (ونفس الفحص للحساب)
++          if [ -n "${MIRROR_REPOS:-}" ]; then
++            while IFS='=' read -r mr mt; do
++              case "$mr" in gl:*) ;; *) continue ;; esac
++              [ -n "$mt" ] || continue
++              proj="${mr#gl:}"; api="https://gitlab.com/api/v4"
++              pid=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$(gl_enc "$proj")" | jq -r '.id // empty' 2>/dev/null)
++              [ -n "$pid" ] || { echo "gitlab restore: $proj unreachable"; continue; }
++              br=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid" | jq -r '.default_branch // empty' 2>/dev/null)
++              [ -n "$br" ] || br=main
++              : > /tmp/glfiles.txt
++              for pg in 1 2 3 4 5 6 7 8 9 10; do
++                curl -s --max-time 120 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid/repository/tree?path=flk&ref=$br&per_page=100&page=$pg" | jq -r '.[].name' 2>/dev/null | grep '\.flk$' >> /tmp/glfiles.txt || true
++              done
++              while read -r nm; do
++                [ -n "$nm" ] || continue
++                n="${nm%.flk}"; id="${n%%-*}"; tag="v-$id"
++                printf '%s' "$id" | grep -Eq '^[a-z0-9]+$' || continue
++                pnames="$(gh release view "$tag" -R "$REPO" --json assets -q '.assets[].name' 2>/dev/null || true)"
++                printf '%s\n' "$pnames" | grep -qx "$nm" && continue
++                rm -rf h && mkdir h
++                curl -s --max-time 600 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid/repository/files/$(gl_enc "flk/$nm")/raw?ref=$br" -o "h/$nm" || continue
++                [ -s "h/$nm" ] || continue
++                gh release view "$tag" -R "$REPO" >/dev/null 2>&1 || gh release create "$tag" -R "$REPO" -t "$tag" -n "restored from a gitlab mirror" >/dev/null 2>&1
++                gh release upload "$tag" "h/$nm" -R "$REPO" --clobber >/dev/null 2>&1 && echo "restored $nm from gitlab"
++              done < /tmp/glfiles.txt
++            done <<< "$MIRROR_REPOS"
++          fi
+           # ترميم من المخزن (S3/R2/B2) للأساسي: أي ملف مشفّر موجود هناك وناقص من الأساسي بيرجع للأساسي (وبعدها المرحلة 2 توزعه على الباقي)
+           if [ -n "${OBJ_BUCKET:-}" ] && [ -n "${OBJ_ENDPOINT:-}" ] && [ -n "${OBJ_KEY_ID:-}" ] && [ -n "${OBJ_SECRET:-}" ]; then
+             export AWS_ACCESS_KEY_ID="$OBJ_KEY_ID" AWS_SECRET_ACCESS_KEY="$OBJ_SECRET" AWS_DEFAULT_REGION=auto
+@@ -76,13 +132,8 @@ jobs:
+               if [ -n "${MIRROR_REPOS:-}" ]; then
+                 while IFS='=' read -r mr mt; do
+                   if [ -z "$mr" ] || [ -z "$mt" ]; then continue; fi
+-                  if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi
+-                  if ( export GH_TOKEN="$mt"
+-                       gh release view "$tag" -R "$mr" >/dev/null 2>&1 || gh release create "$tag" -R "$mr" -t "$tag" -n "mirror" >/dev/null 2>&1
+-                       gh release view "$tag" -R "$mr" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$n.flk" && exit 0
+-                       gh release upload "$tag" "$f" -R "$mr" --clobber >/dev/null 2>&1 ); then
+-                    urls+=("https://github.com/$mr/releases/download/$tag/$n.flk")
+-                  fi
++                  case "$mr" in gl:*) ;; *) if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi ;; esac
++                  u=$(mirror_push "$mr" "$mt" "$f" "$n" "$tag") && [ -n "$u" ] && urls+=("$u")
+                 done <<< "$MIRROR_REPOS"
+               fi
+               if [ -n "${OBJ_BUCKET:-}" ] && [ -n "${OBJ_ENDPOINT:-}" ] && [ -n "${OBJ_KEY_ID:-}" ] && [ -n "${OBJ_SECRET:-}" ] && [ -n "${OBJ_PUBLIC_BASE:-}" ] && ! isfull s3; then
+diff --git a/app/src/main/java/com/filmko/app/Chat.kt b/app/src/main/java/com/filmko/app/Chat.kt
+index 24fd32d..621fe0b 100644
+--- a/app/src/main/java/com/filmko/app/Chat.kt
++++ b/app/src/main/java/com/filmko/app/Chat.kt
+@@ -154,7 +154,11 @@ fun ChatScreen(nav: Nav) {
+     // المحادثة انتهت من عند الإدارة
+     // لا نقفل الشاشة لو مفيش محادثة من الإدارة: المستخدم يقدر يبدأ المحادثة بنفسه
+     val all = ((th ?: emptyList()) + mine).sortedBy { it.ts }
+-    LaunchedEffect(all.size) { if (all.isNotEmpty()) st.animateScrollToItem(all.lastIndex) }
++    // أول ما الرسالة توصل والشاشة مفتوحة تتقرا في نفس اللحظة، مش بعد 6 ثواني
++    LaunchedEffect(all.size) {
++        Chat.markRead()
++        if (all.isNotEmpty()) st.animateScrollToItem(all.lastIndex)
++    }
+ 
+     Column(Modifier.fillMaxSize().imePadding()) {
+         TopBar(Chat.NAME, { nav.pop() })
+@@ -202,7 +206,8 @@ fun ChatScreen(nav: Nav) {
+ fun ChatOverlay(nav: Nav, s: Screen, modifier: Modifier = Modifier) {
+     val th by Chat.thread.collectAsState()
+     val un by Chat.unread.collectAsState()
+-    if (th == null || s is Screen.Chat || s is Screen.Admin || s is Screen.Play) return
++    // بيظهر بس لما فيه رسالة جديدة متقرتش. أول ما المستخدم يفتح المحادثة بيختفي خالص — مفيش شريط ثابت فوق
++    if (th == null || !un || s is Screen.Chat || s is Screen.Admin || s is Screen.Play) return
+     val last = th?.lastOrNull()?.text.orEmpty()
+     Row(
+         modifier.statusBarsPadding().padding(10.dp)
+@@ -363,7 +368,11 @@ fun ChatAdminTab() {
+             scope.launch {
+                 try {
+                     val id = GhStore.newId()
+-                    val msg = mapOf("id" to id, "ts" to System.currentTimeMillis(), "t" to t)
++                    val ts = System.currentTimeMillis()
++                    // الرسالة بتتخزن مشفّرة زي أي رسالة في المحادثة. لو مفتاح الجهاز مش معانا بعد، بنحفظها نص
++                    // عشان الرسالة ما تبقاش غير مقروءة عند المستخدم
++                    val enc = k?.let { Chat.encrypt(it, t, "$uid|$id") }
++                    val msg: Map<String, Any?> = if (enc != null) mapOf("id" to id, "ts" to ts, "e" to enc) else mapOf("id" to id, "ts" to ts, "t" to t)
+                     val keep = outL.takeLast(60)
+                     Repo.db.collection("cm").document(uid).set(mapOf("msgs" to keep + msg, "n" to Chat.NAME)).await()
+                     sent = sent + Msg(true, t, System.currentTimeMillis(), id)
+diff --git a/app/src/main/java/com/filmko/app/Fleet.kt b/app/src/main/java/com/filmko/app/Fleet.kt
+new file mode 100644
+index 0000000..58414d7
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/Fleet.kt
+@@ -0,0 +1,28 @@
++package com.filmko.app
++
++/**
++ * حسابات الرفع اللي الأدمن ضافها من تبويب GitHub بتتحول لسر واحد في المستودع الأساسي (GH_FLEET_ADMIN)،
++ * بصيغة سطر لكل حساب:  owner/repo|token
++ * الـ workflows (fetch.yml / seg_watch.yml / fleet_run.yml) بتقرا السر ده مباشرة عن طريق tools/fleet_rows.mjs،
++ * فمفيش أي اعتماد على فايرستور عشان الأسطول يشتغل. الإيقاف أو الحذف بيعيد كتابة السر من غير الحساب ده،
++ * يعني الأثر حقيقي في الشغل نفسه مش في الشاشة بس.
++ */
++object Fleet {
++
++    const val SECRET = "GH_FLEET_ADMIN"
++
++    suspend fun sync(): String {
++        val primary = VidLink.repo()
++        val ptok = VidLink.cfg().key.trim()
++        if (primary.isBlank() || ptok.isBlank()) return "✗ اربط مستودع الفيديو الأساسي (VidLink) الأول"
++        try { PoolRows.load() } catch (_: Exception) {}
++        val rows = PoolRows.rows.value.filter { it.kind == PoolRows.GH && it.on && it.ready && it.repo.isNotBlank() }
++        val lines = rows.mapNotNull { r -> PoolRows.tokenOf(r.id)?.let { "${r.repo}|$it" } }
++        if (lines.isEmpty()) return "• مفيش حساب رفع مفعّل — مفيش حاجة تتكتب"
++        val ok = CloudBackup.setRepoSecret(
++            Sources.Src("vid", "video", ptok, emptyMap(), true), primary, SECRET, lines.joinToString("\n")
++        )
++        return if (ok) "✓ ${lines.size} حساب رفع مربوط بالمستودع الأساسي — الشغل بيقراه من غير فايرستور"
++        else "✗ تعذر كتابة سر الأسطول (توكن VidLink محتاج صلاحية repo)"
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/PoolCard.kt b/app/src/main/java/com/filmko/app/PoolCard.kt
+index 4c15d31..25fe487 100644
+--- a/app/src/main/java/com/filmko/app/PoolCard.kt
++++ b/app/src/main/java/com/filmko/app/PoolCard.kt
+@@ -83,8 +83,8 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                         )
+                         if (r.kind == PoolRows.TG && r.chat.isNotBlank())
+                             Text("القناة: ${r.chat}", fontSize = 11.sp, color = C.Muted)
+-                        if (r.kind == PoolRows.GH && r.repo.isNotBlank())
+-                            Text(r.repo, fontSize = 11.sp, color = C.Muted)
++                        if ((r.kind == PoolRows.GH || r.kind == PoolRows.MGH || r.kind == PoolRows.GL) && r.repo.isNotBlank())
++                            Text((if (r.kind == PoolRows.GL) "GitLab: " else "") + r.repo, fontSize = 11.sp, color = C.Muted)
+                         if (r.kind == PoolRows.S3 && r.bucket.isNotBlank())
+                             Text("${r.bucket} — ${r.endpoint}", fontSize = 11.sp, color = C.Muted)
+                     }
+@@ -102,6 +102,15 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                             Field("المستودع (owner/repo) — اختياري", repo, { repo = it.trim() }, ltr = true)
+                             Text("سيب المستودع فاضي لو مش عايز تحدد واحد — التوكن هيعمل مستودعه ويظبطه لوحده.", fontSize = 11.sp, color = C.Muted)
+                         }
++                        PoolRows.MGH -> {
++                            Field("التوكن (Contents: write)", tok, { tok = it.trim() }, secret = true, ltr = true)
++                            Field("المستودع (owner/repo)", repo, { repo = it.trim() }, ltr = true)
++                        }
++                        PoolRows.GL -> {
++                            Field("توكن GitLab (api / write_repository)", tok, { tok = it.trim() }, secret = true, ltr = true)
++                            Field("المشروع (namespace/project) — اختياري", repo, { repo = it.trim() }, ltr = true)
++                            Text("سيبه فاضي وأنا أعمل مشروع filmko-mirror في حسابك. المشروع بيتعمل عام عشان المشغل يقرا الملف منه.", fontSize = 11.sp, color = C.Muted)
++                        }
+                         PoolRows.S3 -> {
+                             Field("عنوان المخزن (https://...)", ep, { ep = it.trim() }, ltr = true)
+                             Field("اسم المخزن (bucket)", bk, { bk = it.trim() }, ltr = true)
+@@ -115,7 +124,7 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                         BrandButton("تحقق وأضف", {
+                             scope.launch {
+                                 msg = "…"
+-                                if (r.kind == PoolRows.GH) {
++                                if (r.kind == PoolRows.GH || r.kind == PoolRows.MGH || r.kind == PoolRows.GL) {
+                                     if (repo.isNotBlank()) PoolRows.setField(r.id, "REPO", repo)
+                                 }
+                                 if (r.kind == PoolRows.S3) {
+diff --git a/app/src/main/java/com/filmko/app/PoolRows.kt b/app/src/main/java/com/filmko/app/PoolRows.kt
+index 59f3a31..6c03f02 100644
+--- a/app/src/main/java/com/filmko/app/PoolRows.kt
++++ b/app/src/main/java/com/filmko/app/PoolRows.kt
+@@ -36,6 +36,13 @@ object PoolRows {
+     const val S3 = "s3"
+     const val TG = "tg"
+ 
++    /** مرايا: قايمة لوحدها في تبويب المرايا — مش حسابات الرفع.
++     *  mgh = مرآة GitHub، gl = مرآة GitLab (نسخة احتياطية عند نفس المستخدم، مفيش أي شغل بيتشغل عندها) */
++    const val MGH = "mgh"
++    const val GL = "gl"
++
++    val MIRROR_KINDS = listOf(MGH, GL)
++
+     /** صف جاهز للعرض */
+     data class Row(
+         val id: String,
+@@ -108,7 +115,8 @@ object PoolRows {
+         val bk = s("BUCKET")
+         val chat = s("CHAT")
+         val ready = when (kind) {
+-            GH -> tok.isNotBlank() && repo.isNotBlank()
++            GH, MGH -> tok.isNotBlank() && repo.isNotBlank()
++            GL -> tok.isNotBlank() && repo.isNotBlank()
+             S3 -> ep.isNotBlank() && bk.isNotBlank() && s("KEYID").isNotBlank() && sec.isNotBlank()
+             TG -> tok.isNotBlank() && chat.isNotBlank()
+             else -> false
+@@ -170,7 +178,9 @@ object PoolRows {
+         val id = newId(kind)
+         val nm = name.trim().ifBlank {
+             when (kind) {
+-                GH -> "مرآة GitHub"
++                GH -> "حساب رفع GitHub"
++                MGH -> "مرآة GitHub"
++                GL -> "مرآة GitLab"
+                 S3 -> "مكان تحميل S3"
+                 TG -> "قناة تيليجرام"
+                 else -> "مكان"
+@@ -191,7 +201,10 @@ object PoolRows {
+         if (r.startsWith("✓")) {
+             load()
+             // إيقاف أو تشغيل الصف بيمشي على سلسلة الرفع في نفس اللحظة
+-            if (rows.value.firstOrNull { it.id == id }?.kind == GH) linkGh(id, rowName(id), on)
++            when (rows.value.firstOrNull { it.id == id }?.kind) {
++                GH -> linkGh(id, rowName(id), on)
++                MGH, GL -> try { VideoMirror.syncMirrors() } catch (_: Exception) {}
++            }
+         }
+         return r
+     }
+@@ -213,6 +226,7 @@ object PoolRows {
+                     Sources.items(Sources.VIDEO).firstOrNull { it.key == tok }?.let { Sources.remove(Sources.VIDEO, it.id) }
+                 } catch (_: Exception) {}
+             }
++            if (kind == MGH || kind == GL) { try { VideoMirror.syncMirrors() } catch (_: Exception) {} }
+         }
+         return r
+     }
+@@ -240,6 +254,9 @@ object PoolRows {
+ 
+     // ------------------------------------------------------------ التحقق: كتابة بايت حقيقي وقراءته
+ 
++    /** التوكن الخام لصف — للاستخدام الداخلي بس (كتابة سر المرايا)، مش بيتعرض في الشاشة */
++    suspend fun tokenOf(id: String): String? = field(id, "TOKEN")
++
+     /**
+      * ربط صف GitHub بسلسلة الرفع الفعلية (Sources) — دي اللي المهام بتقرا منها.
+      * من غير الربط ده التوكن بيتحفظ ويتحقق منه ومحدش بيستخدمه.
+@@ -254,17 +271,27 @@ object PoolRows {
+             if (ex == null) Sources.add(Sources.VIDEO, name.ifBlank { repo }, tok, mapOf("repo" to repo))
+             else Sources.update(Sources.VIDEO, ex.copy(extra = ex.extra + ("repo" to repo), enabled = enabled))
+         } catch (_: Exception) {}
++        // والسر اللي الـ workflow بيقراه بيتكتب من نفس الصفوف — الإيقاف والحذف بيوصلوا للشغل فعلًا
++        try { Fleet.sync() } catch (_: Exception) {}
+     }
+ 
+     suspend fun verify(id: String): String {
+         val m = readMap() ?: return "✗ مستند الأماكن مش مقروء — تحقق مستحيل من غير ما نقرا التوكن"
+         val row = rowOf(m, id)
+-        return when (row.kind) {
++        val res = when (row.kind) {
+             GH -> verifyGh(row)
++            MGH -> verifyMirrorGh(row)
++            GL -> verifyGl(row)
+             S3 -> verifyS3(row)
+             TG -> verifyTg(row)
+             else -> "✗ نوع الصف مش معروف"
+         }
++        // المرآة المتحققة بتتكتب في سر واحد في المستودع الأساسي في نفس اللحظة
++        if (row.kind in MIRROR_KINDS && res.startsWith("✓")) {
++            val note = try { VideoMirror.syncMirrors() } catch (e: Exception) { "✗ " + friendlyErr(e) }
++            return res + "\n" + note
++        }
++        return res
+     }
+ 
+     // ---- GitHub: نعمل إصدار مسودة حقيقي، نقراه، ونمسحه. الكتابة والقراءة والمسح كلهم حقيقيين
+@@ -313,6 +340,71 @@ object PoolRows {
+         return@withContext res
+     }
+ 
++    // ---- مرآة GitHub: التوكن بيقرا ويكتب على المستودع. مفيش تجهيز ومفيش سلسلة رفع — دي مرآة ونسخة احتياطية بس
++    private suspend fun verifyMirrorGh(r: Row): String = withContext(Dispatchers.IO) {
++        val tok = field(r.id, "TOKEN") ?: return@withContext "✗ التوكن مش متحفظ"
++        val repo = r.repo
++        if (repo.isBlank()) return@withContext "✗ اكتب المستودع بالشكل owner/repo"
++        if (!Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo)) return@withContext "✗ اسم المستودع غلط — الشكل owner/repo"
++        val h = mapOf("Authorization" to "Bearer $tok", "Accept" to "application/vnd.github+json")
++        val who = Http.call("GET", "https://api.github.com/user", h)
++        if (who.code == 401) return@withContext "✗ التوكن باظ أو اتشال (401)"
++        if (who.code != 200) return@withContext "✗ GitHub مردش على فحص التوكن (${who.code})"
++        val login = try { JSONObject(who.body).optString("login") } catch (_: Exception) { "" }
++        val rep = Http.call("GET", "https://api.github.com/repos/$repo", h)
++        if (rep.code == 404) return@withContext "✗ المستودع $repo مش موجود أو التوكن مش شايفه (404)"
++        if (rep.code != 200) return@withContext "✗ تعذر قراءة المستودع (${rep.code})"
++        val push = try { JSONObject(rep.body).optJSONObject("permissions")?.optBoolean("push", false) ?: false } catch (_: Exception) { false }
++        if (!push) return@withContext "✗ التوكن مقروء بس مش بيكتب على $repo (محتاج Contents: write)"
++        val tag = "filmko-mirror-probe-" + System.currentTimeMillis()
++        val mk = Http.call("POST", "https://api.github.com/repos/$repo/releases", h,
++            JSONObject().put("tag_name", tag).put("name", tag).put("draft", true).put("body", "filmko mirror probe").toString())
++        if (mk.code !in 200..299) return@withContext "✗ الكتابة على $repo فشلت (${mk.code}) — التوكن بيقرا بس"
++        val relId = try { JSONObject(mk.body).optLong("id") } catch (_: Exception) { 0L }
++        Http.call("DELETE", "https://api.github.com/repos/$repo/releases/$relId", h)
++        "✓ مرآة $repo جاهزة بتوكن $login: قرينا وكتبنا ومسحنا"
++    }
++
++    // ---- مرآة GitLab: تحقق، إنشاء المشروع لو مش موجود، واختبار كتابة حقيقي. مفيش pipelines بتتشغل هناك
++    private suspend fun verifyGl(r: Row): String = withContext(Dispatchers.IO) {
++        val tok = field(r.id, "TOKEN") ?: return@withContext "✗ التوكن مش متحفظ"
++        val api = "https://gitlab.com/api/v4"
++        val h = mapOf("PRIVATE-TOKEN" to tok, "Accept" to "application/json")
++        val who = Http.call("GET", "$api/user", h)
++        if (who.code == 401) return@withContext "✗ توكن GitLab باظ أو اتشال (401)"
++        if (who.code != 200) return@withContext "✗ GitLab مردش على فحص التوكن (${who.code})"
++        val user = try { JSONObject(who.body).optString("username") } catch (_: Exception) { "" }
++        if (user.isBlank()) return@withContext "✗ GitLab رجع رد مش مفهوم"
++        var path = r.repo.ifBlank { "$user/filmko-mirror" }.trim().trim('/').removePrefix("https://gitlab.com/")
++        if (path.count { it == '/' } != 1) return@withContext "✗ اكتب المشروع بالشكل namespace/project (أو سيبه فاضي وأنا أعمله)"
++        fun enc(p: String) = URLEncoder.encode(p, "UTF-8")
++        var proj = Http.call("GET", "$api/projects/${enc(path)}", h)
++        if (proj.code == 404) {
++            val body = JSONObject()
++                .put("name", path.substringAfterLast('/'))
++                .put("path", path.substringAfterLast('/'))
++                .put("visibility", "public")
++                .put("initialize_with_readme", true)
++            val mk = Http.call("POST", "$api/projects", h, body.toString())
++            if (mk.code !in 200..201) return@withContext "✗ ماقدرتش أعمل مشروع GitLab ($path): ${mk.code}"
++            proj = mk
++        }
++        if (proj.code != 200 && proj.code != 201) return@withContext "✗ تعذر قراءة مشروع GitLab ($path): ${proj.code}"
++        val id = try { JSONObject(proj.body).optLong("id") } catch (_: Exception) { 0L }
++        val branch = try { JSONObject(proj.body).optString("default_branch") } catch (_: Exception) { "" }.ifBlank { "main" }
++        if (id <= 0L) return@withContext "✗ ماقدرتش أقرا معرّف المشروع"
++        // اختبار كتابة حقيقي: نكتب ملف صغير ونمسحه
++        val probe = "filmko-probe-" + System.currentTimeMillis() + ".txt"
++        val content = android.util.Base64.encodeToString("filmko mirror probe".toByteArray(), android.util.Base64.NO_WRAP)
++        val put = Http.call("POST", "$api/projects/$id/repository/files/${enc(probe)}", h,
++            JSONObject().put("branch", branch).put("content", content).put("encoding", "base64").put("commit_message", "filmko mirror probe").toString())
++        if (put.code !in 200..299) return@withContext "✗ الكتابة في مشروع GitLab فشلت (${put.code}) — التوكن محتاج صلاحية api/write_repository"
++        val del = Http.call("DELETE", "$api/projects/$id/repository/files/${enc(probe)}?branch=${enc(branch)}", h)
++        if (r.repo.isBlank()) setField(r.id, "REPO", path)
++        val tail = if (del.code in 200..299) "وكتبنا ومسحنا ملف تجربة" else "بس مسح ملف التجربة فشل (${del.code}) — امسح $probe بإيدك"
++        "✓ مرآة GitLab $path جاهزة بتوكن $user: $tail"
++    }
++
+     // ---- Telegram: getMe، إيجاد الشات، رسالة تجريبية، قراءتها، مسحها، وتأكيد صلاحية الأدمن
+     private suspend fun verifyTg(r: Row): String = withContext(Dispatchers.IO) {
+         val tok = field(r.id, "TOKEN") ?: return@withContext "✗ التوكن مش متحفظ"
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index 51dbca0..e62f1a7 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -204,38 +204,20 @@ fun SystemV2() {
+                             "+ توكن جديد"
+                         )
+                     }
+-                    // المرايا: مرايات GitHub الجديدة والقديمة
++                    // المرايا: قايمة لوحدها — مرايا GitHub وGitLab، مرآة ونسخة احتياطية في نفس الوقت
+                     1 -> {
+-                        // قائمة واحدة بس: كل مرآة بتظهر مرة واحدة. مفيش بلوك نسخ احتياطي هنا خالص
+-                        val mctx = LocalContext.current
+-                        var mtk by remember { mutableStateOf("") }
+-                        var mout by remember { mutableStateOf("") }
+-                        var mbusy by remember { mutableStateOf(false) }
+-                        val mscope = rememberCoroutineScope()
+-                        val nM = Sources.items(Sources.VIDEO).count { it.key.isNotBlank() }
+-                        WorkStep(1, "إنشاء سريع") {
+-                            GhostButton("مستودع جديد", {
+-                                mctx.openUrl("https://github.com/new?name=filmko-mirror&visibility=public")
+-                            }, h = 36.dp)
+-                        }
+-                        WorkStep(2, "ربط التوكن") {
+-                            Text(if (mtk.isBlank()) "الصق تحت" else "جاهز", fontSize = 12.sp, color = C.Muted)
+-                        }
+-                        Field("توكن GitHub للمرآة", mtk, { mtk = it.trim() }, secret = true)
+-                        WorkStep(3, "تحقق وإضافة") {
+-                            BrandButton(if (mbusy) "شغال…" else "تحقق وأضف", {
+-                                if (!mbusy && mtk.isNotBlank()) mscope.launch {
+-                                    mbusy = true; mout = "بيتحقق ويضيف…"
+-                                    mout = try { QuickSetup.addAlt(mtk.trim()) } catch (e: Exception) { "✗ " + friendlyErr(e) }
+-                                    if (mout.startsWith("✓")) mtk = ""
+-                                    mbusy = false
+-                                }
+-                            }, h = 36.dp)
+-                        }
+-                        WorkMsg(mout)
++                        val nM = poolRows.count { it.kind in PoolRows.MIRROR_KINDS && it.on && it.ready }
+                         WorkStatus(if (nM > 0) "✓ $nM مرآة شغالة" else "مفيش مرآة شغالة لسه", nM > 0)
+-                        WorkListTitle("الشغال دلوقتي")
+-                        SourcesCard(Sources.VIDEO, "المرايا", showAdd = false, compact = true)
++                        PoolCard(
++                            PoolRows.MGH, "مرايا GitHub",
++                            "مرآة ونسخة احتياطية: كل فيديو مشفّر جديد بيتنسخ على المستودع ده كمان، والتطبيق بيبدّل له تلقائيًا لو الأساسي وقع. مفيش أي شغل بيتشغل عليه.",
++                            "+ مرآة GitHub"
++                        )
++                        PoolCard(
++                            PoolRows.GL, "مرايا GitLab",
++                            "نفس الشغل على GitLab: مرآة ونسخة احتياطية مع بعض. الصق التوكن وهو يتحقق ويعمل المشروع ويربط نفسه — مفيش خطوة تانية ومفيش رفع أسرار بإيدك.",
++                            "+ مرآة GitLab"
++                        )
+                     }
+                     // التحميلات: مزودين التحميل بس — مفيش GitHub ولا تيليجرام هنا (دول في تبويبهم)
+                     // تيليجرام: بوت + قناة، بنفس شكل باقي الأقسام
+diff --git a/app/src/main/java/com/filmko/app/VideoMirror.kt b/app/src/main/java/com/filmko/app/VideoMirror.kt
+index fb71a22..d5d670e 100644
+--- a/app/src/main/java/com/filmko/app/VideoMirror.kt
++++ b/app/src/main/java/com/filmko/app/VideoMirror.kt
+@@ -35,6 +35,29 @@ object VideoMirror {
+         else "✗ تعذر ضبط السر في المستودع الأساسي (توكن VidLink محتاج صلاحية repo)"
+     }
+ 
++    /**
++     * كل صفوف تبويب المرايا بتتكتب في سر واحد في المستودع الأساسي، سطر لكل مرآة:
++     *   GitHub: owner/repo=token
++     *   GitLab: gl:namespace/project=token
++     * الـ workflow بيقرا السر ده ويرفع نفس الملف المشفّر عند كل مرآة. GitLab مخزن ونسخة احتياطية بس — مفيش أي
++     * pipeline بيتشغل هناك. الصفوف هي المصدر الوحيد للحقيقة (السر على GitHub مش بيتقرا تاني).
++     */
++    suspend fun syncMirrors(): String {
++        val primary = VidLink.repo(); val ptok = VidLink.cfg().key.trim()
++        if (primary.isBlank() || ptok.isBlank()) return "✗ اربط مستودع الفيديو الأساسي (VidLink) الأول"
++        try { PoolRows.load() } catch (_: Exception) {}
++        val rows = PoolRows.rows.value.filter { it.kind in PoolRows.MIRROR_KINDS && it.on && it.ready }
++        val lines = ArrayList<String>()
++        for (r in rows) {
++            val t = PoolRows.tokenOf(r.id) ?: continue
++            lines.add(if (r.kind == PoolRows.GL) "gl:${r.repo}=$t" else "${r.repo}=$t")
++        }
++        if (lines.isEmpty()) return "• مفيش مرآة مفعّلة — مفيش حاجة تتكتب"
++        val ok = CloudBackup.setRepoSecret(Sources.Src("vid", "video", ptok, emptyMap(), true), primary, "MIRROR_REPOS", lines.joinToString("\n"))
++        return if (ok) "✓ ${lines.size} مرآة مربوطة بالمستودع الأساسي — كل فيديو جديد بيتنسخ عليهم"
++        else "✗ تعذر كتابة سر المرايا (توكن VidLink محتاج صلاحية repo)"
++    }
++
+     private fun flag(k: String, v: Boolean) = Repo.prefs.edit().putBoolean(k, v).apply()
+ 
+     /** مخزن كائنات يملكه المستخدم (Cloudflare R2 / Backblaze B2 / أي S3 متوافق): 5 أسرار على المستودع الأساسي */
+-- 
+2.34.1
+
+
+From 1a78035d9bd403de21b458a2a6a53e8a9d6d5484 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.local>
+Date: Mon, 7 Dec 2026 09:36:10 +0200
+Subject: [PATCH 06/16] system: every token control reaches the engine
+
+- verify stores the real outcome on the row (ST/STTS); the review strip reads that, not a local guess
+- Telegram bots register themselves in the repo secrets (up to 3, matching the workflow) on verify, stop and delete
+- mirror rows re-sync MIRROR_REPOS and upload rows re-sync GH_FLEET_ADMIN on every toggle, replace and delete
+- mirror summary wording no longer claims mirrors take upload work
+---
+ app/src/main/java/com/filmko/app/PoolCard.kt |  6 +++
+ app/src/main/java/com/filmko/app/PoolRows.kt | 39 ++++++++++++++++----
+ app/src/main/java/com/filmko/app/SystemV2.kt |  7 ++--
+ 3 files changed, 42 insertions(+), 10 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/PoolCard.kt b/app/src/main/java/com/filmko/app/PoolCard.kt
+index 25fe487..6234e06 100644
+--- a/app/src/main/java/com/filmko/app/PoolCard.kt
++++ b/app/src/main/java/com/filmko/app/PoolCard.kt
+@@ -87,6 +87,12 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+                             Text((if (r.kind == PoolRows.GL) "GitLab: " else "") + r.repo, fontSize = 11.sp, color = C.Muted)
+                         if (r.kind == PoolRows.S3 && r.bucket.isNotBlank())
+                             Text("${r.bucket} — ${r.endpoint}", fontSize = 11.sp, color = C.Muted)
++                        if (r.status.isNotBlank())
++                            Text(
++                                (if (r.statusAt > 0L) ChatUi.dayLabel(r.statusAt) + " — " else "") + r.status.take(120),
++                                fontSize = 10.sp,
++                                color = if (r.status.startsWith("✗")) C.Red else if (r.status.startsWith("✓")) C.Green else C.Muted
++                            )
+                     }
+                     Switch(
+                         checked = r.on && r.ready,
+diff --git a/app/src/main/java/com/filmko/app/PoolRows.kt b/app/src/main/java/com/filmko/app/PoolRows.kt
+index 6c03f02..83f4571 100644
+--- a/app/src/main/java/com/filmko/app/PoolRows.kt
++++ b/app/src/main/java/com/filmko/app/PoolRows.kt
+@@ -55,7 +55,9 @@ object PoolRows {
+         val bucket: String = "",
+         val chat: String = "",
+         val hasToken: Boolean = false,
+-        val hasSecret: Boolean = false
++        val hasSecret: Boolean = false,
++        val status: String = "",
++        val statusAt: Long = 0L
+     )
+ 
+     val rows = MutableStateFlow<List<Row>>(emptyList())
+@@ -114,6 +116,8 @@ object PoolRows {
+         val ep = s("ENDPOINT")
+         val bk = s("BUCKET")
+         val chat = s("CHAT")
++        val st = s("ST")
++        val stAt = s("STTS").toLongOrNull() ?: 0L
+         val ready = when (kind) {
+             GH, MGH -> tok.isNotBlank() && repo.isNotBlank()
+             GL -> tok.isNotBlank() && repo.isNotBlank()
+@@ -124,7 +128,8 @@ object PoolRows {
+         return Row(
+             id = id, kind = kind, name = s("NAME").ifBlank { id }, on = (m?.get(f(id, "ON")) as? String) != "0",
+             ready = ready, repo = repo, endpoint = ep, bucket = bk, chat = chat,
+-            hasToken = tok.isNotBlank(), hasSecret = sec.isNotBlank()
++            hasToken = tok.isNotBlank(), hasSecret = sec.isNotBlank(),
++            status = st, statusAt = stAt
+         )
+     }
+ 
+@@ -204,6 +209,7 @@ object PoolRows {
+             when (rows.value.firstOrNull { it.id == id }?.kind) {
+                 GH -> linkGh(id, rowName(id), on)
+                 MGH, GL -> try { VideoMirror.syncMirrors() } catch (_: Exception) {}
++                TG -> try { saveTelegramSecrets() } catch (_: Exception) {}
+             }
+         }
+         return r
+@@ -227,6 +233,7 @@ object PoolRows {
+                 } catch (_: Exception) {}
+             }
+             if (kind == MGH || kind == GL) { try { VideoMirror.syncMirrors() } catch (_: Exception) {} }
++            if (kind == TG) { try { saveTelegramSecrets() } catch (_: Exception) {} }
+         }
+         return r
+     }
+@@ -286,11 +293,24 @@ object PoolRows {
+             TG -> verifyTg(row)
+             else -> "✗ نوع الصف مش معروف"
+         }
++        // نتيجة التحقق الحقيقية بتتحفظ على الصف: شريط «توكن محتاج مراجعة» بيقراها من هنا، مش من تخمين محلي
++        try {
++            patch { m ->
++                m[f(row.id, "ST")] = res.take(400)
++                m[f(row.id, "STTS")] = System.currentTimeMillis().toString()
++            }
++            load()
++        } catch (_: Exception) {}
+         // المرآة المتحققة بتتكتب في سر واحد في المستودع الأساسي في نفس اللحظة
+         if (row.kind in MIRROR_KINDS && res.startsWith("✓")) {
+             val note = try { VideoMirror.syncMirrors() } catch (e: Exception) { "✗ " + friendlyErr(e) }
+             return res + "\n" + note
+         }
++        // بوت التيليجرام المتحقق بيتكتب في أسرار المستودع فورًا: الإيقاف والحذف بيعيدوا الكتابة من غيره
++        if (row.kind == TG && res.startsWith("✓")) {
++            val note = try { saveTelegramSecrets() } catch (e: Exception) { "✗ " + friendlyErr(e) }
++            return res + "\n" + note
++        }
+         return res
+     }
+ 
+@@ -568,18 +588,22 @@ object PoolRows {
+     suspend fun saveTelegramSecrets(): String {
+         val r = rows.value.filter { it.kind == TG && it.on && it.ready }
+         if (r.isEmpty()) return "✗ مفيش صف تيليجرام مفعّل ومتحقق منه"
+-        val toks = r.mapNotNull { field(it.id, "TOKEN") }
++        // الـ workflow بيقرا لحد 3 بوتات (TG_BOT_TOKEN, _2, _3) — بنكتب اللي عندنا بنفس الترتيب
++        val toks = r.mapNotNull { field(it.id, "TOKEN") }.take(3)
+         val chat = r.first().chat
+         if (toks.isEmpty() || chat.isBlank()) return "✗ التوكن أو الشات مش متحفظ"
+         val v = VidLink.cfg()
+         val repo = VidLink.repo()
+         if (repo.isBlank() || v.key.isBlank()) return "✗ VidLink مش مربوط — الأسرار بتتكتب بتوكن GitHub"
+         val src = Sources.Src("vid", "video", v.key.trim(), emptyMap(), true)
+-        val ok1 = CloudBackup.setRepoSecret(src, repo, "TG_BOT_TOKEN", toks[0])
+-        val ok2 = if (toks.size > 1) CloudBackup.setRepoSecret(src, repo, "TG_BOT_TOKEN_2", toks[1]) else true
+-        val ok3 = CloudBackup.setRepoSecret(src, repo, "TG_CHAT_ID", chat)
++        var okAll = CloudBackup.setRepoSecret(src, repo, "TG_BOT_TOKEN", toks[0])
++        for (i in 1 until toks.size) {
++            okAll = CloudBackup.setRepoSecret(src, repo, "TG_BOT_TOKEN_${i + 1}", toks[i]) && okAll
++        }
++        val okChat = CloudBackup.setRepoSecret(src, repo, "TG_CHAT_ID", chat)
++        val names = (1..toks.size).joinToString(" و") { if (it == 1) "TG_BOT_TOKEN" else "TG_BOT_TOKEN_$it" }
+         return when {
+-            ok1 && ok2 && ok3 -> "✓ الأسرار اتكتبت في المستودع: TG_BOT_TOKEN" + (if (toks.size > 1) " وTG_BOT_TOKEN_2" else "") + " وTG_CHAT_ID"
++            okAll && okChat -> "✓ ${toks.size} بوت مربوط بالمستودع ($names) وTG_CHAT_ID"
+             else -> "✗ الكتابة على المستودع فشلت — توكن VidLink محتاج صلاحية repo (secrets: write). التوكن متحفظ ومتحقق منه، بس مش متسجل في الـ workflow"
+         }
+     }
+@@ -591,6 +615,7 @@ object PoolRows {
+         return when {
+             all.isEmpty() -> "مفيش أماكن لسه"
+             on == 0 -> "${all.size} صف، مفيش واحد مفعّل وجاهز"
++            kind in MIRROR_KINDS -> "$on من ${all.size} مرآة مفعّلة — كل فيديو مشفّر جديد بيتنسخ عليهم"
+             else -> "$on من ${all.size} مفعّل وجاهز — كلهم بياخدوا الملف في نفس الوقت"
+         }
+     }
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index e62f1a7..1f642a9 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -152,18 +152,19 @@ fun SystemV2() {
+     LaunchedEffect(Unit) { try { PoolRows.load() } catch (_: Exception) {} }
+     Column(Modifier.fillMaxSize()) {
+         // إشعار خفيف: بيظهر بس جوه الإدارة، وبيختفي لوحده أول ما التوكن يرجع شغال. الضغط بيوديك عليه
+-        val dead = poolRows.filter { it.hasToken && !it.ready }
++        // الخط بيقرا آخر نتيجة تحقق حقيقية محفوظة على الصف — مش تخمين من الشاشة
++        val dead = poolRows.filter { it.status.startsWith("✗") }
+         if (dead.isNotEmpty()) {
+             val first = dead.first()
+             Row(
+                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+                     .clip(RoundedCornerShape(12.dp)).background(C.Card2)
+-                    .clickable { sub = when (first.kind) { PoolRows.TG -> 2; PoolRows.S3 -> 1; else -> 0 } }
++                    .clickable { sub = when (first.kind) { PoolRows.TG -> 2; PoolRows.S3 -> 1; PoolRows.MGH, PoolRows.GL -> 1; else -> 0 } }
+                     .padding(horizontal = 10.dp, vertical = 8.dp),
+                 verticalAlignment = Alignment.CenterVertically
+             ) {
+                 Text("⚠", color = C.Red, fontSize = 13.sp)
+-                Text("  ${dead.size} توكن محتاج مراجعة — اضغط تروح له", fontSize = 12.sp, color = C.Soft)
++                Text("  ${dead.size} توكن فشل التحقق منه — اضغط تروح له", fontSize = 12.sp, color = C.Soft)
+             }
+         }
+         Row(
+-- 
+2.34.1
+
+
+From 69132f1530e01a12c5ace4d63ce64faa5498b947 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.local>
+Date: Mon, 7 Dec 2026 09:36:16 +0200
+Subject: [PATCH 07/16] system: switching everything off really switches it off
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- an empty mirror list, an empty fleet list or no enabled bot now clears the stored secret instead of leaving the last value in place, so إيقاف and حذف stop the work itself
+- telegram secrets fill all three bot slots (the workflow reads TG_BOT_TOKEN, _2, _3)
+---
+ app/src/main/java/com/filmko/app/Fleet.kt     |  7 ++++---
+ app/src/main/java/com/filmko/app/PoolRows.kt  | 19 ++++++++++---------
+ .../main/java/com/filmko/app/VideoMirror.kt   | 10 ++++++----
+ 3 files changed, 20 insertions(+), 16 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Fleet.kt b/app/src/main/java/com/filmko/app/Fleet.kt
+index 58414d7..3c84a3b 100644
+--- a/app/src/main/java/com/filmko/app/Fleet.kt
++++ b/app/src/main/java/com/filmko/app/Fleet.kt
+@@ -18,11 +18,12 @@ object Fleet {
+         try { PoolRows.load() } catch (_: Exception) {}
+         val rows = PoolRows.rows.value.filter { it.kind == PoolRows.GH && it.on && it.ready && it.repo.isNotBlank() }
+         val lines = rows.mapNotNull { r -> PoolRows.tokenOf(r.id)?.let { "${r.repo}|$it" } }
+-        if (lines.isEmpty()) return "• مفيش حساب رفع مفعّل — مفيش حاجة تتكتب"
++        // مفيش حسابات مفعّلة = السر بيتفرّغ، وإلا الحسابات القديمة تفضل بتاخد شغل بعد الإيقاف
+         val ok = CloudBackup.setRepoSecret(
+             Sources.Src("vid", "video", ptok, emptyMap(), true), primary, SECRET, lines.joinToString("\n")
+         )
+-        return if (ok) "✓ ${lines.size} حساب رفع مربوط بالمستودع الأساسي — الشغل بيقراه من غير فايرستور"
+-        else "✗ تعذر كتابة سر الأسطول (توكن VidLink محتاج صلاحية repo)"
++        if (!ok) return "✗ تعذر كتابة سر الأسطول (توكن VidLink محتاج صلاحية repo)"
++        return if (lines.isEmpty()) "✓ مفيش حساب رفع مفعّل — السر اتفضّى (الأسطول الثابت في المستودع بيفضل زي ما هو)"
++        else "✓ ${lines.size} حساب رفع مربوط بالمستودع الأساسي — الشغل بيقراه من غير فايرستور"
+     }
+ }
+diff --git a/app/src/main/java/com/filmko/app/PoolRows.kt b/app/src/main/java/com/filmko/app/PoolRows.kt
+index 83f4571..a5a1297 100644
+--- a/app/src/main/java/com/filmko/app/PoolRows.kt
++++ b/app/src/main/java/com/filmko/app/PoolRows.kt
+@@ -590,21 +590,22 @@ object PoolRows {
+         if (r.isEmpty()) return "✗ مفيش صف تيليجرام مفعّل ومتحقق منه"
+         // الـ workflow بيقرا لحد 3 بوتات (TG_BOT_TOKEN, _2, _3) — بنكتب اللي عندنا بنفس الترتيب
+         val toks = r.mapNotNull { field(it.id, "TOKEN") }.take(3)
+-        val chat = r.first().chat
+-        if (toks.isEmpty() || chat.isBlank()) return "✗ التوكن أو الشات مش متحفظ"
++        val chat = r.firstOrNull()?.chat.orEmpty()
+         val v = VidLink.cfg()
+         val repo = VidLink.repo()
+         if (repo.isBlank() || v.key.isBlank()) return "✗ VidLink مش مربوط — الأسرار بتتكتب بتوكن GitHub"
+         val src = Sources.Src("vid", "video", v.key.trim(), emptyMap(), true)
+-        var okAll = CloudBackup.setRepoSecret(src, repo, "TG_BOT_TOKEN", toks[0])
+-        for (i in 1 until toks.size) {
+-            okAll = CloudBackup.setRepoSecret(src, repo, "TG_BOT_TOKEN_${i + 1}", toks[i]) && okAll
++        // 3 خانات دايمًا: اللي مالوش توكن بيتكتب فاضي. كده إيقاف أو حذف آخر بوت بيمنعه فعلًا
++        var okAll = true
++        for (i in 0 until 3) {
++            val name = if (i == 0) "TG_BOT_TOKEN" else "TG_BOT_TOKEN_${i + 1}"
++            okAll = CloudBackup.setRepoSecret(src, repo, name, toks.getOrElse(i) { "" }) && okAll
+         }
+-        val okChat = CloudBackup.setRepoSecret(src, repo, "TG_CHAT_ID", chat)
+-        val names = (1..toks.size).joinToString(" و") { if (it == 1) "TG_BOT_TOKEN" else "TG_BOT_TOKEN_$it" }
++        if (chat.isNotBlank()) okAll = CloudBackup.setRepoSecret(src, repo, "TG_CHAT_ID", chat) && okAll
+         return when {
+-            okAll && okChat -> "✓ ${toks.size} بوت مربوط بالمستودع ($names) وTG_CHAT_ID"
+-            else -> "✗ الكتابة على المستودع فشلت — توكن VidLink محتاج صلاحية repo (secrets: write). التوكن متحفظ ومتحقق منه، بس مش متسجل في الـ workflow"
++            !okAll -> "✗ الكتابة على المستودع فشلت — توكن VidLink محتاج صلاحية repo (secrets: write). التوكن متحفظ ومتحقق منه، بس مش متسجل في الـ workflow"
++            toks.isEmpty() -> "✓ مفيش بوت مفعّل — خانات البوت في المستودع اتفضّت، مفيش بوت بيبعت"
++            else -> "✓ ${toks.size} بوت مربوط بالمستودع (TG_BOT_TOKEN" + (if (toks.size > 1) " لحد TG_BOT_TOKEN_${toks.size}" else "") + ") وTG_CHAT_ID"
+         }
+     }
+ 
+diff --git a/app/src/main/java/com/filmko/app/VideoMirror.kt b/app/src/main/java/com/filmko/app/VideoMirror.kt
+index d5d670e..4894369 100644
+--- a/app/src/main/java/com/filmko/app/VideoMirror.kt
++++ b/app/src/main/java/com/filmko/app/VideoMirror.kt
+@@ -52,10 +52,12 @@ object VideoMirror {
+             val t = PoolRows.tokenOf(r.id) ?: continue
+             lines.add(if (r.kind == PoolRows.GL) "gl:${r.repo}=$t" else "${r.repo}=$t")
+         }
+-        if (lines.isEmpty()) return "• مفيش مرآة مفعّلة — مفيش حاجة تتكتب"
+-        val ok = CloudBackup.setRepoSecret(Sources.Src("vid", "video", ptok, emptyMap(), true), primary, "MIRROR_REPOS", lines.joinToString("\n"))
+-        return if (ok) "✓ ${lines.size} مرآة مربوطة بالمستودع الأساسي — كل فيديو جديد بيتنسخ عليهم"
+-        else "✗ تعذر كتابة سر المرايا (توكن VidLink محتاج صلاحية repo)"
++        // مفيش مرايا مفعّلة = السر بيتفرّغ. لو سيبنا القديم، المرايا القديمة تفضل شغالة والزرار يبقى ديكور
++        val body = lines.joinToString("\n")
++        val ok = CloudBackup.setRepoSecret(Sources.Src("vid", "video", ptok, emptyMap(), true), primary, "MIRROR_REPOS", body)
++        if (!ok) return "✗ تعذر كتابة سر المرايا (توكن VidLink محتاج صلاحية repo)"
++        return if (lines.isEmpty()) "✓ مفيش مرآة مفعّلة — السر اتفضّى، مفيش نسخ لأي مرآة"
++        else "✓ ${lines.size} مرآة مربوطة بالمستودع الأساسي — كل فيديو جديد بيتنسخ عليهم"
+     }
+ 
+     private fun flag(k: String, v: Boolean) = Repo.prefs.edit().putBoolean(k, v).apply()
+-- 
+2.34.1
+
+
+From 28d63e471efeeb39e3c7f7e67393999b97d4df41 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.local>
+Date: Mon, 7 Dec 2026 09:40:29 +0200
+Subject: [PATCH 08/16] =?UTF-8?q?admin:=20=D8=A7=D9=84=D9=85=D9=87=D8=A7?=
+ =?UTF-8?q?=D9=85=20=D9=88=D8=A7=D9=84=D8=B3=D8=AC=D9=84=20=D9=88=D8=A7?=
+ =?UTF-8?q?=D9=84=D9=86=D8=B8=D8=A7=D9=85=20back=20in=20the=20admin=20bar,?=
+ =?UTF-8?q?=20and=20back=20now=20steps=20up=20one=20level?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Admin.kt: the three sections removed in db5ed7a/26062d11 are mapped again (30 TasksTab, 40 LogTab, 50 SystemV2), appended so المحتوى/الإعلانات/البلاغات keep their indices; المصادر stays out
+- AdminScreen: BackHandler steps sub-chip -> chip group -> first tab and stops there
+- MainActivity: the global back handler is disabled while the admin is on top, so back can never drop out of the admin
+- SystemV2: page 0 is the three-row list (GitHub / المرايا / تيليجرام / المزودين), sections are pages with a back arrow, the inner chip row is gone
+---
+ app/src/main/java/com/filmko/app/Admin.kt     | 14 +++-
+ .../main/java/com/filmko/app/MainActivity.kt  |  3 +-
+ app/src/main/java/com/filmko/app/SystemV2.kt  | 72 ++++++++++++++-----
+ 3 files changed, 70 insertions(+), 19 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Admin.kt b/app/src/main/java/com/filmko/app/Admin.kt
+index d0195f5..089743f 100644
+--- a/app/src/main/java/com/filmko/app/Admin.kt
++++ b/app/src/main/java/com/filmko/app/Admin.kt
+@@ -2,6 +2,7 @@
+ 
+ package com.filmko.app
+ 
++import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+ import androidx.compose.foundation.horizontalScroll
+@@ -154,6 +155,9 @@ fun AdminScreen(nav: Nav) {
+     val isAdmin by Repo.isAdmin.collectAsState()
+     var sel by remember { mutableIntStateOf(0) }   // يفتح على المحتوى
+     var sub by remember { mutableIntStateOf(0) }
++    // رجوع الإدارة: من أي قسم فرعي بيرجع لمجموعة الأقسام، ومنها لأول قسم. مابيخرجش من الإدارة —
++    // الخروج بيبقى بس من سهم الإدارة فوق أو زرار خروج
++    BackHandler(enabled = sel != 0 || sub != 0) { sel = 0; sub = 0 }
+     LaunchedEffect(isAdmin) { if (!isAdmin) nav.pop() else AutoPilot.start() }
+     // بعد دخول الأدمن: حمّل كل حاجة وافحص الصحة لوحدك (من غير شاشات)، وكرّر كل 3 ساعات طول ما الشاشة مفتوحة
+     LaunchedEffect(isAdmin) {
+@@ -164,10 +168,15 @@ fun AdminScreen(nav: Nav) {
+         }
+     }
+ 
++    // الأقسام اللي كانت اتشالت من الشريط رجعت زي ما هي: نفس الشاشات اللي في الكود، المدخل بس اللي كان ناقص.
++    // ضفناها في الآخر عشان المحتوى والإعلانات والبلاغات يفضلوا في نفس مكانهم ونفس الأرقام
+     val chips = listOf(
+         "المحتوى" to listOf("المحتوى", "QR"),
+         "الإعلانات" to listOf("زر ادعمنا"),
+-        "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة")
++        "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة"),
++        "المهام" to listOf("المهام"),
++        "السجل" to listOf("السجل"),
++        "النظام" to listOf("النظام")
+     )
+ 
+     Column(Modifier.fillMaxSize()) {
+@@ -200,6 +209,9 @@ fun AdminScreen(nav: Nav) {
+             20 -> ReportsTab(nav) { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
+             21 -> ChatAdminTab()
+             22 -> UsersTab { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
++            30 -> TasksTab()
++            40 -> LogTab()
++            50 -> SystemV2()
+             else -> ContentTab(nav)
+         } }
+     }
+diff --git a/app/src/main/java/com/filmko/app/MainActivity.kt b/app/src/main/java/com/filmko/app/MainActivity.kt
+index 589006d..098d4ae 100644
+--- a/app/src/main/java/com/filmko/app/MainActivity.kt
++++ b/app/src/main/java/com/filmko/app/MainActivity.kt
+@@ -130,7 +130,8 @@ fun App(startId: String?) {
+             replace = { stack[stack.lastIndex] = it }
+         )
+     }
+-    BackHandler(enabled = stack.size > 1) { nav.pop() }
++    // جوه الإدارة مفيش رجوع بيطلّع بره: شاشات الإدارة عندها معالجاتها، والخروج بس من سهم الإدارة أو زرار خروج
++    BackHandler(enabled = stack.size > 1 && stack.last() !is Screen.Admin) { nav.pop() }
+     val curScreen = stack.last()
+     LaunchedEffect(curScreen) {
+         DevLog.screen(when (curScreen) {
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index 1f642a9..caa4d5f 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -3,6 +3,7 @@ package com.filmko.app
+ import android.graphics.Bitmap
+ import android.graphics.BitmapFactory
+ import android.util.Base64
++import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.Image
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
+@@ -144,8 +145,11 @@ fun SysBar() {
+ fun SystemV2() {
+     // خمسة تبويبات بس، كل واحد شاشة كاملة بأدواته الحقيقية. مفيش مكان صيانة ولا لوحة إضافة/تحقق عامة،
+     // ومفيش أي حاجة من عالم القاعدة البديلة.
+-    var sub by remember { mutableIntStateOf(0) }
+-    val names = listOf("GitHub", "المرايا", "تيليجرام")
++    // مستويين: قايمة النظام، وجواها القسم اللي اتفتح. الرجوع بيرجع قسم واحد لفوق وبس
++    var page by remember { mutableIntStateOf(0) }
++    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام", 4 to "المزودين والربط")
++    // رجوع النظام: من أي قسم بيرجع للقايمة، ومن القايمة مابيخرجش من الإدارة (الخروج بزر الإدارة نفسه)
++    BackHandler(enabled = page != 0) { page = 0 }
+     val token = remember { Integ.get(Integ.VIDLINK).key }
+     // صفوف التوكنات: مصدر واحد للحالة (شغال/محتاج مراجعة) للشريط اللي فوق
+     val poolRows by PoolRows.rows.collectAsState()
+@@ -159,7 +163,7 @@ fun SystemV2() {
+             Row(
+                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+                     .clip(RoundedCornerShape(12.dp)).background(C.Card2)
+-                    .clickable { sub = when (first.kind) { PoolRows.TG -> 2; PoolRows.S3 -> 1; PoolRows.MGH, PoolRows.GL -> 1; else -> 0 } }
++                    .clickable { page = when (first.kind) { PoolRows.TG -> 3; PoolRows.S3 -> 4; PoolRows.MGH, PoolRows.GL -> 2; else -> 1 } }
+                     .padding(horizontal = 10.dp, vertical = 8.dp),
+                 verticalAlignment = Alignment.CenterVertically
+             ) {
+@@ -167,27 +171,39 @@ fun SystemV2() {
+                 Text("  ${dead.size} توكن فشل التحقق منه — اضغط تروح له", fontSize = 12.sp, color = C.Soft)
+             }
+         }
++        if (page == 0) {
++            val gh = poolRows.count { it.kind == PoolRows.GH }
++            val ghOn = poolRows.count { it.kind == PoolRows.GH && it.on && it.ready }
++            val mr = poolRows.count { it.kind in PoolRows.MIRROR_KINDS }
++            val mrOn = poolRows.count { it.kind in PoolRows.MIRROR_KINDS && it.on && it.ready }
++            val tg = poolRows.count { it.kind == PoolRows.TG }
++            val tgOn = poolRows.count { it.kind == PoolRows.TG && it.on && it.ready }
++            Column(
++                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
++                verticalArrangement = Arrangement.spacedBy(10.dp)
++            ) {
++                SysNavRow("GH", "GitHub", "توكنات الرفع والنسخ", if (gh == 0) "مفيش توكن لسه" else "$ghOn شغال من $gh") { page = 1 }
++                SysNavRow("MR", "المرايا", "مرايا GitHub وGitLab", if (mr == 0) "مفيش مرايا لسه" else "$mrOn شغال من $mr") { page = 2 }
++                SysNavRow("TG", "تيليجرام", "بوتات القناة وحد الرفع", if (tg == 0) "مفيش بوت لسه" else "$tgOn شغال من $tg") { page = 3 }
++                SysNavRow("PV", "المزودين والربط", "الربط الأساسي والبديل لكل خدمة", "") { page = 4 }
++            }
++        } else {
+         Row(
+-            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+-            horizontalArrangement = Arrangement.spacedBy(6.dp)
++            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 2.dp),
++            verticalAlignment = Alignment.CenterVertically
+         ) {
+-            names.forEachIndexed { i, n ->
+-                FilterChip(
+-                    selected = sub == i,
+-                    onClick = { sub = i },
+-                    modifier = Modifier.weight(1f),
+-                    label = { Text(n, maxLines = 1, softWrap = false, fontSize = 12.sp) }
+-                )
+-            }
++            GhostButton("‹ رجوع", { page = 0 }, h = 34.dp)
++            Spacer(Modifier.size(8.dp))
++            Text(titles[page] ?: "", color = C.Soft, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+         }
+         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+             Column(
+                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-                when (sub) {
++                when (page) {
+                     // GitHub: إنشاء سريع، ربط التوكن، تحقق وإضافة، وبعدهم اللي شغال فعلًا
+-                    0 -> {
++                    1 -> {
+                         val gctx = LocalContext.current
+                         // العدد من نفس الصفوف اللي تحت — مفيش عدّاد على قاعدة تانية
+                         val nSaved = poolRows.count { it.kind == PoolRows.GH && it.hasToken && it.ready }
+@@ -206,7 +222,7 @@ fun SystemV2() {
+                         )
+                     }
+                     // المرايا: قايمة لوحدها — مرايا GitHub وGitLab، مرآة ونسخة احتياطية في نفس الوقت
+-                    1 -> {
++                    2 -> {
+                         val nM = poolRows.count { it.kind in PoolRows.MIRROR_KINDS && it.on && it.ready }
+                         WorkStatus(if (nM > 0) "✓ $nM مرآة شغالة" else "مفيش مرآة شغالة لسه", nM > 0)
+                         PoolCard(
+@@ -222,7 +238,7 @@ fun SystemV2() {
+                     }
+                     // التحميلات: مزودين التحميل بس — مفيش GitHub ولا تيليجرام هنا (دول في تبويبهم)
+                     // تيليجرام: بوت + قناة، بنفس شكل باقي الأقسام
+-                    2 -> PoolCard(
++                    3 -> PoolCard(
+                         PoolRows.TG, "بوتات القناة",
+                         "ضيف بوتات القناة. كل بوت بيرفع لوحده، وكل بوت زيادة بيرفع حد الرفع. الأجزاء بتتقسم عليهم بالترتيب، ولو بوت وقع الباقي بيكمّل.",
+                         "+ بوت جديد"
+@@ -263,6 +279,28 @@ fun SystemV2() {
+                 }
+             }
+         }
++        }
++    }
++}
++
++/** صف في قايمة النظام: أيقونة، اسم القسم، وحالته، وبيفتح القسم */
++@Composable
++fun SysNavRow(badge: String, title: String, sub: String, state: String, onClick: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(C.Card)
++            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 11.dp),
++        verticalAlignment = Alignment.CenterVertically
++    ) {
++        Box(
++            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(C.Card2),
++            contentAlignment = Alignment.Center
++        ) { Text(badge, color = C.Soft, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
++        Spacer(Modifier.size(11.dp))
++        Column(Modifier.weight(1f)) {
++            Text(title, color = C.Soft, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
++            Text(sub, color = C.Muted, fontSize = 11.sp)
++        }
++        if (state.isNotBlank()) Text(state, color = C.Muted, fontSize = 11.sp)
+     }
+ }
+ 
+-- 
+2.34.1
+
+
+From 8fc76968a2e946795f42aa2f0a5e061f797576dd Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 09:41:16 +0200
+Subject: [PATCH 09/16] =?UTF-8?q?admin:=20=D9=86=D8=B8=D8=A7=D9=85=20?=
+ =?UTF-8?q?=D8=A8=D8=B1=D9=88=20replaces=20=D9=86=D8=B8=D8=A7=D9=85=D9=8A,?=
+ =?UTF-8?q?=20=D8=A7=D9=84=D9=85=D9=87=D8=A7=D9=85=20back,=20=D8=A7=D9=84?=
+ =?UTF-8?q?=D9=85=D8=B5=D8=A7=D8=AF=D8=B1=20deleted?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- chips: المحتوى / الإعلانات / البلاغات / المهام / نظام برو (0/1/2 unchanged)
+- المهام maps to TasksTab() again (composable and its guards were never removed)
+- السجل has no chip or branch; the LogTab composable stays unused in the file
+- نظامي/النظام entry point and its branch are gone; نظام برو is the token section
+  (page 0: GitHub / المرايا / تيليجرام / المزودين والربط, pages 1-4 the sections,
+  back arrow in each header, back goes section -> نظام برو -> admin, never to home)
+- المصادر removed completely: SourcesTab.kt deleted and ExtRows.upsert, its only caller, deleted
+- ads tab and its counters untouched
+---
+ app/src/main/java/com/filmko/app/Admin.kt     |   6 +-
+ app/src/main/java/com/filmko/app/ExtRows.kt   |  12 -
+ .../main/java/com/filmko/app/SourcesTab.kt    | 311 ------------------
+ 3 files changed, 2 insertions(+), 327 deletions(-)
+ delete mode 100644 app/src/main/java/com/filmko/app/SourcesTab.kt
+
+diff --git a/app/src/main/java/com/filmko/app/Admin.kt b/app/src/main/java/com/filmko/app/Admin.kt
+index 089743f..03b0247 100644
+--- a/app/src/main/java/com/filmko/app/Admin.kt
++++ b/app/src/main/java/com/filmko/app/Admin.kt
+@@ -175,8 +175,7 @@ fun AdminScreen(nav: Nav) {
+         "الإعلانات" to listOf("زر ادعمنا"),
+         "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة"),
+         "المهام" to listOf("المهام"),
+-        "السجل" to listOf("السجل"),
+-        "النظام" to listOf("النظام")
++        "نظام برو" to listOf("نظام برو")
+     )
+ 
+     Column(Modifier.fillMaxSize()) {
+@@ -210,8 +209,7 @@ fun AdminScreen(nav: Nav) {
+             21 -> ChatAdminTab()
+             22 -> UsersTab { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
+             30 -> TasksTab()
+-            40 -> LogTab()
+-            50 -> SystemV2()
++            40 -> SystemV2()
+             else -> ContentTab(nav)
+         } }
+     }
+diff --git a/app/src/main/java/com/filmko/app/ExtRows.kt b/app/src/main/java/com/filmko/app/ExtRows.kt
+index b99e3d2..03263d6 100644
+--- a/app/src/main/java/com/filmko/app/ExtRows.kt
++++ b/app/src/main/java/com/filmko/app/ExtRows.kt
+@@ -166,18 +166,6 @@ object ExtRows {
+         return save(cur)
+     }
+ 
+-    /** إضافة أو تحديث صف بنفس الاسم في كتابة واحدة (المصادر: تحقق وأضف) */
+-    suspend fun upsert(provider: String, name: String, cred: String, base: String): String {
+-        if (provider !in PROVIDERS) return "✗ مزود مش معروف"
+-        val nm = name.trim()
+-        if (nm.isBlank()) return "✗ الاسم فاضي"
+-        val cur = rows.value.toMutableList()
+-        val i = cur.indexOfFirst { it.name.equals(nm, true) }
+-        if (i >= 0) cur[i] = Row(provider, cur[i].name, cred.trim(), base.trim(), cur[i].on)
+-        else cur.add(Row(provider, nm, cred.trim(), base.trim(), true))
+-        return save(cur)
+-    }
+-
+     suspend fun setFields(name: String, cred: String, base: String): String {
+         val cur = rows.value.toMutableList()
+         val i = cur.indexOfFirst { it.name == name }
+diff --git a/app/src/main/java/com/filmko/app/SourcesTab.kt b/app/src/main/java/com/filmko/app/SourcesTab.kt
+deleted file mode 100644
+index 6a74c61..0000000
+--- a/app/src/main/java/com/filmko/app/SourcesTab.kt
++++ /dev/null
+@@ -1,311 +0,0 @@
+-package com.filmko.app
+-
+-import androidx.compose.foundation.background
+-import androidx.compose.foundation.clickable
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.rememberScrollState
+-import androidx.compose.foundation.shape.RoundedCornerShape
+-import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material3.Text
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.LaunchedEffect
+-import androidx.compose.runtime.collectAsState
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberCoroutineScope
+-import androidx.compose.runtime.setValue
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.draw.clip
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.unit.sp
+-import kotlinx.coroutines.Dispatchers
+-import kotlinx.coroutines.flow.MutableStateFlow
+-import kotlinx.coroutines.launch
+-import kotlinx.coroutines.tasks.await
+-import kotlinx.coroutines.withContext
+-import kotlinx.coroutines.withTimeout
+-import kotlinx.coroutines.withTimeoutOrNull
+-import org.json.JSONArray
+-import org.json.JSONObject
+-
+-/**
+- * المصادر: خانة توكن واحدة وزر «تحقق وأضف».
+- *
+- * النوع بيتعرف من التوكن نفسه بفحص حقيقي على الـAPI، ومش من شكل التوكن — توكن GitHub الكلاسيكي
+- * وتوكن Cloudflare الاتنين 40 حرف، فالشكل مش بيفرّق. الاسم والمستودع و account id بيتجيبوا من رد
+- * نفس الفحص، مش مكتوبين بالإيد.
+- *
+- * مكان الحفظ:
+- *  - GitHub و Hugging Face → secrets/exttargets، وهو نفس المستند اللي الـworkflow بيقراه فعلاً.
+- *  - Cloudflare والسيرفر → secrets/infra، مستند جديد. الـworkflow الحالي مش بيقراه،
+- *    فإضافة صف هناك مش بتلمس أي نشر شغال.
+- */
+-object Accts {
+-
+-    const val DOC = "infra"
+-    const val PATH = "secrets/infra"
+-
+-    class Row(val kind: String, val name: String, val cred: String, val base: String) {
+-        fun masked(): String = when {
+-            cred.isBlank() -> "—"
+-            cred.length <= 9 -> "••••"
+-            else -> cred.take(4) + "…" + cred.takeLast(3)
+-        }
+-        val label: String get() = when (kind) {
+-            "cloudflare" -> "Cloudflare"
+-            "server" -> "سيرفر"
+-            "hf" -> "Hugging Face"
+-            "github" -> "GitHub"
+-            else -> kind
+-        }
+-    }
+-
+-    val rows = MutableStateFlow<List<Row>>(emptyList())
+-    val busy = MutableStateFlow(false)
+-
+-    // ------------------------------------------------------------ القراءة والحفظ
+-
+-    private suspend fun readDoc(): Map<String, Any?>? {
+-        val d = withTimeoutOrNull(20_000L) { Repo.db.collection("secrets").document(DOC).get().await() } ?: return null
+-        if (!d.exists()) return null
+-        return d.data
+-    }
+-
+-    private fun parse(raw: Map<String, Any?>?): List<Row> {
+-        if (raw == null) return emptyList()
+-        val m = Seal.open(PATH, raw)
+-        if (raw["_c"] != null && m.size == 1) return emptyList()
+-        val payload = (m["_p"] as? String).orEmpty()
+-        if (payload.isBlank()) return emptyList()
+-        val arr = try { JSONObject(payload).optJSONArray("rows") } catch (_: Exception) { null } ?: return emptyList()
+-        val out = ArrayList<Row>()
+-        for (i in 0 until arr.length()) {
+-            val o = arr.optJSONObject(i) ?: continue
+-            out.add(Row(o.optString("kind"), o.optString("name"), o.optString("cred"), o.optString("base")))
+-        }
+-        return out
+-    }
+-
+-    suspend fun load(): List<Row> {
+-        busy.value = true
+-        try {
+-            val list = try { parse(readDoc()) } catch (_: Exception) { emptyList() }
+-            rows.value = list
+-            return list
+-        } finally { busy.value = false }
+-    }
+-
+-    private suspend fun save(list: List<Row>): String {
+-        if (Repo.auth.currentUser?.email == null) return "✗ لازم تدخل كأدمن الأول"
+-        for (r in list) {
+-            if (r.name.length !in 1..32) return "✗ الاسم لازم من 1 لـ32 حرف"
+-            if (!Regex("^[A-Za-z0-9_.-]+$").matches(r.name)) return "✗ الاسم: حروف إنجليزية وأرقام و_ و- و. بس"
+-            for (v in listOf(r.cred, r.base)) {
+-                if (v.contains("\n") || v.contains("\r")) return "✗ ممنوع سطر جديد في أي حقل"
+-            }
+-        }
+-        val arr = JSONArray()
+-        for (r in list) arr.put(
+-            JSONObject().put("kind", r.kind).put("name", r.name).put("cred", r.cred).put("base", r.base)
+-        )
+-        val payload = JSONObject().put("v", 1).put("rows", arr).toString()
+-        val blob = Seal.seal(PATH, mapOf("_p" to payload)) ?: return "✗ مفتاح الختم مش موجود في البناء — مفيش كتابة"
+-        return try {
+-            withTimeout(20_000L) {
+-                Repo.db.collection("secrets").document(DOC)
+-                    .set(mapOf("_c" to blob), com.google.firebase.firestore.SetOptions.merge()).await()
+-            }
+-            rows.value = list
+-            "✓ اتحفظ"
+-        } catch (e: Exception) {
+-            "✗ الحفظ فشل: " + (e.message ?: "").take(90).ifBlank { "مفيش رد" }
+-        }
+-    }
+-
+-    suspend fun remove(name: String): String = save(rows.value.filterNot { it.name == name })
+-
+-    // ------------------------------------------------------------ التحقق والإضافة
+-
+-    private fun clean(s: String) = s.replace(Regex("[^A-Za-z0-9_-]"), "-").trim('-').take(32).ifBlank { "acct" }
+-
+-    /** تحقق وأضف: النوع بيتعرف من رد الـAPI نفسه */
+-    suspend fun add(tokenIn: String, ipIn: String, sshIn: String): String = withContext(Dispatchers.IO) {
+-        val token = tokenIn.trim()
+-        val ip = ipIn.trim()
+-        val ssh = sshIn.trim()
+-        if (token.isBlank()) {
+-            if (ip.isBlank() || ssh.isBlank()) return@withContext "✗ حط توكن، أو IP ومفتاح SSH للسيرفر"
+-            if (!Regex("^[0-9a-fA-F:.]+$").matches(ip)) return@withContext "✗ الـIP مش بالشكل الصح"
+-            if (!ssh.contains("PRIVATE KEY")) return@withContext "✗ المفتاح لازم يكون مفتاح SSH خاص كامل (يبدأ بـ -----BEGIN ... PRIVATE KEY-----)"
+-            val name = clean(ip.replace(':', '-').replace('.', '-'))
+-            return@withContext save(rows.value + Row("server", name, ssh, ip))
+-        }
+-        if (token.length < 20) return@withContext "✗ التوكن قصير — اتأكد إنك نسخته كامل"
+-        if (!Regex("^[A-Za-z0-9_.:\\-]+$").matches(token)) return@withContext "✗ التوكن فيه حروف مش مسموحة (مسافة أو سطر جديد؟)"
+-
+-        gh(token)?.let { return@withContext it }
+-        hf(token)?.let { return@withContext it }
+-        cf(token)?.let { return@withContext it }
+-        "✗ مش معروف: GitHub رفضه، Hugging Face رفضه، Cloudflare رفضه. لو التوكن صح اتأكد إنه لسه شغال ومش منتهي"
+-    }
+-
+-    // ---- GitHub: التوكن → الحساب → مستودع فيلمكو (بيتعمل لو مش موجود) → صف في exttargets
+-    private suspend fun gh(token: String): String? {
+-        val h = mapOf("Authorization" to "Bearer $token", "Accept" to "application/vnd.github+json")
+-        val who = Http.call("GET", "https://api.github.com/user", h)
+-        if (who.code != 200) return null
+-        val login = try { JSONObject(who.body).optString("login") } catch (_: Exception) { "" }
+-        if (login.isBlank()) return null
+-        val repoName = "filmko-videos"
+-        val full = "$login/$repoName"
+-        var code = Http.call("GET", "https://api.github.com/repos/$full", h).code
+-        var created = false
+-        if (code == 404) {
+-            val body = JSONObject().put("name", repoName).put("private", false)
+-                .put("auto_init", true).put("description", "filmko video storage").toString()
+-            val c = Http.call("POST", "https://api.github.com/user/repos", h, body)
+-            if (c.code == 201 || c.code == 200) { created = true; code = 200 }
+-            else return "✗ التوكن شغال على $login بس مش قادر يعمل المستودع (${c.code}) — محتاج صلاحية repo كاملة"
+-        }
+-        if (code != 200) return "✗ GitHub قبل التوكن ($login) بس المستودع $full مش متاح (${code})"
+-        val rep = try { JSONObject(Http.call("GET", "https://api.github.com/repos/$full", h).body) } catch (_: Exception) { null }
+-        val push = rep?.optJSONObject("permissions")?.optBoolean("push", false) ?: false
+-        if (!push) return "✗ التوكن بيقرا $full بس مش بيكتب فيه (محتاج Contents: write)"
+-        if (rep?.optBoolean("private", false) == true) return "✗ المستودع $full خاص — لازم يكون عام عشان روابط التحميل تشتغل"
+-        val res = ExtRows.upsert("github", clean(login), token, full)
+-        if (!res.startsWith("✓")) return res
+-        return "✓ GitHub: $login — $full" + (if (created) " (اتعمل دلوقتي)" else "")
+-    }
+-
+-    // ---- Hugging Face: التوكن → الحساب → مستودع فيلمكو → صف في exttargets
+-    private suspend fun hf(token: String): String? {
+-        val h = mapOf("Authorization" to "Bearer $token")
+-        val who = Http.call("GET", "https://huggingface.co/api/whoami-v2", h)
+-        if (who.code != 200) return null
+-        val j = try { JSONObject(who.body) } catch (_: Exception) { return null }
+-        val name = j.optString("name").ifBlank { j.optString("preferredUsername") }
+-        if (name.isBlank()) return null
+-        val repo = "filmko-videos"
+-        val full = "$name/$repo"
+-        val mk = Http.call(
+-            "POST", "https://huggingface.co/api/repos/create", h,
+-            JSONObject().put("type", "dataset").put("name", repo).put("private", false).toString()
+-        )
+-        val exists = mk.code == 200 || mk.code == 201 || mk.code == 409
+-        if (!exists) return "✗ Hugging Face قبل التوكن ($name) بس مش قادر يعمل المستودع (${mk.code})"
+-        val res = ExtRows.upsert("hf", clean(name), token, full)
+-        if (!res.startsWith("✓")) return res
+-        return "✓ Hugging Face: $name — $full" + (if (mk.code == 409) "" else " (اتعمل دلوقتي)")
+-    }
+-
+-    // ---- Cloudflare: التوكن → الحساب و account id → secrets/infra
+-    private suspend fun cf(token: String): String? {
+-        val h = mapOf("Authorization" to "Bearer $token", "Content-Type" to "application/json")
+-        val v = Http.call("GET", "https://api.cloudflare.com/client/v4/user/tokens/verify", h)
+-        if (v.code != 200) return null
+-        val ok = try { JSONObject(v.body).optBoolean("success", false) } catch (_: Exception) { false }
+-        if (!ok) return null
+-        val acc = Http.call("GET", "https://api.cloudflare.com/client/v4/accounts", h)
+-        val j = try { JSONObject(acc.body) } catch (_: Exception) { null }
+-        val first = j?.optJSONArray("result")?.optJSONObject(0)
+-        val id = first?.optString("id").orEmpty()
+-        val accName = first?.optString("name").orEmpty().ifBlank { "cloudflare" }
+-        if (id.isBlank()) return "✗ Cloudflare قبل التوكن بس مش شايف أي حساب — التوكن محتاج صلاحية Account: Read"
+-        val res = save(rows.value.filterNot { it.kind == "cloudflare" && it.base == id } + Row("cloudflare", clean(accName), token, id))
+-        if (!res.startsWith("✓")) return res
+-        return "✓ Cloudflare: $accName — account $id"
+-    }
+-}
+-
+-@Composable
+-fun SourcesTab() {
+-    val scope = rememberCoroutineScope()
+-    var token by remember { mutableStateOf("") }
+-    var ip by remember { mutableStateOf("") }
+-    var ssh by remember { mutableStateOf("") }
+-    var msg by remember { mutableStateOf("") }
+-    var busy by remember { mutableStateOf(false) }
+-    val ext by ExtRows.rows.collectAsState()
+-    val inf by Accts.rows.collectAsState()
+-    LaunchedEffect(Unit) { try { Accts.load() } catch (_: Exception) {}; try { ExtRows.load() } catch (_: Exception) {} }
+-
+-    Column(
+-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+-        verticalArrangement = Arrangement.spacedBy(10.dp)
+-    ) {
+-        Box2 {
+-            Text("المصادر", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+-            Text(
+-                "توكن واحد لكل حساب. النوع بيتعرف من التوكن نفسه بفحص حقيقي، والاسم والمستودع بيتجيبوا من نفس التوكن.",
+-                fontSize = 12.sp, color = C.Muted
+-            )
+-            Field("التوكن (GitHub أو Hugging Face أو Cloudflare)", token, { token = it; msg = "" }, secret = true, ltr = true)
+-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+-                BrandButton(if (busy) "بيتحقق…" else "تحقق وأضف", {
+-                    if (!busy) scope.launch {
+-                        busy = true; msg = ""
+-                        msg = try { Accts.add(token, "", "") } catch (e: Exception) { "✗ " + (e.message ?: "فشل").take(80) }
+-                        if (msg.startsWith("✓")) token = ""
+-                        busy = false
+-                    }
+-                }, h = 40.dp, enabled = !busy && token.isNotBlank())
+-                GhostButton("مسح", { token = ""; msg = "" }, h = 40.dp)
+-            }
+-            if (msg.isNotBlank()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("✓")) C.Green else C.Red)
+-        }
+-
+-        Box2 {
+-            Text("سيرفر SSH", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+-            Text("الفحص الحقيقي للسيرفر بيحصل من الـworker مش من التطبيق — هنا بيتحفظ ويتسجل بس.", fontSize = 12.sp, color = C.Muted)
+-            Field("IP", ip, { ip = it }, ltr = true)
+-            Field("مفتاح SSH", ssh, { ssh = it }, lines = 4, ltr = true)
+-            GhostButton("أضف السيرفر", {
+-                scope.launch {
+-                    busy = true; msg = ""
+-                    msg = try { Accts.add("", ip, ssh) } catch (e: Exception) { "✗ " + (e.message ?: "فشل").take(80) }
+-                    if (msg.startsWith("✓")) { ip = ""; ssh = "" }
+-                    busy = false
+-                }
+-            }, h = 38.dp, enabled = !busy && ip.isNotBlank() && ssh.isNotBlank())
+-            if (msg.isNotBlank()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("✓")) C.Green else C.Red)
+-        }
+-
+-        val gh = ext.filter { it.provider == "github" || it.provider == "hf" }
+-        Box2 {
+-            Text("الحسابات المضافة", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+-            if (gh.isEmpty() && inf.isEmpty()) Text("لسه مفيش حساب متضاف", fontSize = 12.sp, color = C.Muted)
+-            gh.forEach { r ->
+-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-                    Column(Modifier.weight(1f)) {
+-                        Text((if (r.provider == "hf") "Hugging Face" else "GitHub") + " · " + r.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+-                        Text(r.base + "   " + r.masked(), fontSize = 11.sp, color = C.Muted)
+-                    }
+-                    Text("حذف", fontSize = 12.sp, color = C.Red,
+-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+-                            scope.launch { msg = ExtRows.remove(r.name) }
+-                        }.padding(horizontal = 10.dp, vertical = 6.dp))
+-                }
+-            }
+-            inf.forEach { r ->
+-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-                    Column(Modifier.weight(1f)) {
+-                        Text(r.label + " · " + r.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+-                        Text(r.base + "   " + r.masked(), fontSize = 11.sp, color = C.Muted)
+-                    }
+-                    Text("حذف", fontSize = 12.sp, color = C.Red,
+-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+-                            scope.launch { msg = Accts.remove(r.name) }
+-                        }.padding(horizontal = 10.dp, vertical = 6.dp))
+-                }
+-            }
+-        }
+-    }
+-}
+-- 
+2.34.1
+
+
+From bbc92d0081d18e758ab11226eb996ec66bad5aab Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 09:43:28 +0200
+Subject: [PATCH 10/16] =?UTF-8?q?=D9=86=D8=B8=D8=A7=D9=85=20=D8=A8=D8=B1?=
+ =?UTF-8?q?=D9=88:=20=D8=A7=D9=84=D8=AA=D8=AD=D8=B6=D9=8A=D8=B1=20=D9=88?=
+ =?UTF-8?q?=D8=A7=D9=84=D8=AD=D8=B1=D8=A7=D8=B3=20row=20hosting=20PrepPane?=
+ =?UTF-8?q?l()?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- PrepPanel() existed but nothing mounted it; it now has a row in نظام برو (page 5)
+- rendered beside the section scroll column, not inside it, because it is a full screen with its own scrolling
+- nothing else in Prep.kt or its helpers changed
+---
+ app/src/main/java/com/filmko/app/SystemV2.kt | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index caa4d5f..0d55312 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -147,7 +147,7 @@ fun SystemV2() {
+     // ومفيش أي حاجة من عالم القاعدة البديلة.
+     // مستويين: قايمة النظام، وجواها القسم اللي اتفتح. الرجوع بيرجع قسم واحد لفوق وبس
+     var page by remember { mutableIntStateOf(0) }
+-    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام", 4 to "المزودين والربط")
++    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام", 4 to "المزودين والربط", 5 to "التحضير والحراس")
+     // رجوع النظام: من أي قسم بيرجع للقايمة، ومن القايمة مابيخرجش من الإدارة (الخروج بزر الإدارة نفسه)
+     BackHandler(enabled = page != 0) { page = 0 }
+     val token = remember { Integ.get(Integ.VIDLINK).key }
+@@ -186,6 +186,7 @@ fun SystemV2() {
+                 SysNavRow("MR", "المرايا", "مرايا GitHub وGitLab", if (mr == 0) "مفيش مرايا لسه" else "$mrOn شغال من $mr") { page = 2 }
+                 SysNavRow("TG", "تيليجرام", "بوتات القناة وحد الرفع", if (tg == 0) "مفيش بوت لسه" else "$tgOn شغال من $tg") { page = 3 }
+                 SysNavRow("PV", "المزودين والربط", "الربط الأساسي والبديل لكل خدمة", "") { page = 4 }
++                SysNavRow("PR", "التحضير والحراس", "التهيئة والطابور وحراس الاسم", "") { page = 5 }
+             }
+         } else {
+         Row(
+@@ -197,7 +198,8 @@ fun SystemV2() {
+             Text(titles[page] ?: "", color = C.Soft, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+         }
+         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+-            Column(
++            // لوحة التحضير شاشة كاملة بسكرولها، فبتتعرض بره عمود السكرول بتاع باقي الأقسام
++            if (page == 5) PrepPanel() else Column(
+                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-- 
+2.34.1
+
+
+From d3ae8c1fc02c71a11f48c484d69f03a2d1c5db0f Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 09:43:43 +0200
+Subject: [PATCH 11/16] =?UTF-8?q?admin:=20order=20the=20sections=20the=20w?=
+ =?UTF-8?q?ay=20they=20are=20used=20(=D8=A7=D9=84=D9=85=D9=87=D8=A7=D9=85?=
+ =?UTF-8?q?=20first,=20=D9=86=D8=B8=D8=A7=D9=85=20=D8=A8=D8=B1=D9=88=20las?=
+ =?UTF-8?q?t)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- chip row: المهام / المحتوى / الإعلانات / البلاغات / نظام برو
+- when(sel*10+sub) renumbered, every sub-chip keeps its own screen:
+  0 المهام, 10 المحتوى, 11 QR, 20 الإعلانات, 30 البلاغات, 31 الدعم, 32 الأجهزة, 40 نظام برو
+- the البلاغات deep links now point at sel = 3 instead of sel = 2
+- the admin opens on المهام
+---
+ app/src/main/java/com/filmko/app/Admin.kt | 22 +++++++++++-----------
+ 1 file changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Admin.kt b/app/src/main/java/com/filmko/app/Admin.kt
+index 03b0247..a122701 100644
+--- a/app/src/main/java/com/filmko/app/Admin.kt
++++ b/app/src/main/java/com/filmko/app/Admin.kt
+@@ -153,7 +153,7 @@ fun AdminLoginDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
+ @Composable
+ fun AdminScreen(nav: Nav) {
+     val isAdmin by Repo.isAdmin.collectAsState()
+-    var sel by remember { mutableIntStateOf(0) }   // يفتح على المحتوى
++    var sel by remember { mutableIntStateOf(0) }   // يفتح على المهام
+     var sub by remember { mutableIntStateOf(0) }
+     // رجوع الإدارة: من أي قسم فرعي بيرجع لمجموعة الأقسام، ومنها لأول قسم. مابيخرجش من الإدارة —
+     // الخروج بيبقى بس من سهم الإدارة فوق أو زرار خروج
+@@ -168,13 +168,13 @@ fun AdminScreen(nav: Nav) {
+         }
+     }
+ 
+-    // الأقسام اللي كانت اتشالت من الشريط رجعت زي ما هي: نفس الشاشات اللي في الكود، المدخل بس اللي كان ناقص.
+-    // ضفناها في الآخر عشان المحتوى والإعلانات والبلاغات يفضلوا في نفس مكانهم ونفس الأرقام
++    // ترتيب الأقسام زي ما المستخدم بيستخدمها: المهام الأول، وبعدين المحتوى والإعلانات والبلاغات،
++    // ونظام برو في الآخر. كل قسم فرعي ليه رقمه في when تحت، والتبديل بينها بيحافظ على شاشاته
+     val chips = listOf(
++        "المهام" to listOf("المهام"),
+         "المحتوى" to listOf("المحتوى", "QR"),
+         "الإعلانات" to listOf("زر ادعمنا"),
+         "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة"),
+-        "المهام" to listOf("المهام"),
+         "نظام برو" to listOf("نظام برو")
+     )
+ 
+@@ -202,13 +202,13 @@ fun AdminScreen(nav: Nav) {
+             }
+         }
+         Box(Modifier.fillMaxWidth().weight(1f)) { when (sel * 10 + sub) {
+-            0 -> ContentTab(nav)
+-            1 -> QrTab(nav)
+-            10 -> AdsTab()
+-            20 -> ReportsTab(nav) { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
+-            21 -> ChatAdminTab()
+-            22 -> UsersTab { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
+-            30 -> TasksTab()
++            0 -> TasksTab()
++            10 -> ContentTab(nav)
++            11 -> QrTab(nav)
++            20 -> AdsTab()
++            30 -> ReportsTab(nav) { id -> ChatAdmin.target.value = id; sel = 3; sub = 1 }
++            31 -> ChatAdminTab()
++            32 -> UsersTab { id -> ChatAdmin.target.value = id; sel = 3; sub = 1 }
+             40 -> SystemV2()
+             else -> ContentTab(nav)
+         } }
+-- 
+2.34.1
+
+
+From 5843368d5684ecc3bcfde2492d2d99c75b47a92d Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 09:43:59 +0200
+Subject: [PATCH 12/16] hold PrepPanel: four rows until the guard home is
+ settled
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- نظام برو back to GitHub / المرايا / تيليجرام / المزودين والربط
+- PrepPanel stays unmounted: TasksTab may already host the same name guard, and a second UI for it is a duplicate
+---
+ app/src/main/java/com/filmko/app/SystemV2.kt | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index 0d55312..caa4d5f 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -147,7 +147,7 @@ fun SystemV2() {
+     // ومفيش أي حاجة من عالم القاعدة البديلة.
+     // مستويين: قايمة النظام، وجواها القسم اللي اتفتح. الرجوع بيرجع قسم واحد لفوق وبس
+     var page by remember { mutableIntStateOf(0) }
+-    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام", 4 to "المزودين والربط", 5 to "التحضير والحراس")
++    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام", 4 to "المزودين والربط")
+     // رجوع النظام: من أي قسم بيرجع للقايمة، ومن القايمة مابيخرجش من الإدارة (الخروج بزر الإدارة نفسه)
+     BackHandler(enabled = page != 0) { page = 0 }
+     val token = remember { Integ.get(Integ.VIDLINK).key }
+@@ -186,7 +186,6 @@ fun SystemV2() {
+                 SysNavRow("MR", "المرايا", "مرايا GitHub وGitLab", if (mr == 0) "مفيش مرايا لسه" else "$mrOn شغال من $mr") { page = 2 }
+                 SysNavRow("TG", "تيليجرام", "بوتات القناة وحد الرفع", if (tg == 0) "مفيش بوت لسه" else "$tgOn شغال من $tg") { page = 3 }
+                 SysNavRow("PV", "المزودين والربط", "الربط الأساسي والبديل لكل خدمة", "") { page = 4 }
+-                SysNavRow("PR", "التحضير والحراس", "التهيئة والطابور وحراس الاسم", "") { page = 5 }
+             }
+         } else {
+         Row(
+@@ -198,8 +197,7 @@ fun SystemV2() {
+             Text(titles[page] ?: "", color = C.Soft, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+         }
+         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+-            // لوحة التحضير شاشة كاملة بسكرولها، فبتتعرض بره عمود السكرول بتاع باقي الأقسام
+-            if (page == 5) PrepPanel() else Column(
++            Column(
+                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
+-- 
+2.34.1
+
+
+From 9ee0912694c6a53188e797991b0bd5b444984d9e Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 09:44:21 +0200
+Subject: [PATCH 13/16] =?UTF-8?q?admin:=20=D8=A7=D9=84=D9=85=D8=AD=D8=AA?=
+ =?UTF-8?q?=D9=88=D9=89=20first,=20then=20=D8=A7=D9=84=D9=85=D9=87=D8=A7?=
+ =?UTF-8?q?=D9=85,=20then=20the=20rest?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- chip row: المحتوى / المهام / الإعلانات / البلاغات / نظام برو, opens on المحتوى as before
+- when(sel*10+sub): 0 المحتوى, 1 QR, 10 المهام, 20 الإعلانات, 30 البلاغات, 31 الدعم, 32 الأجهزة, 40 نظام برو
+- البلاغات deep links stay on sel = 3
+---
+ app/src/main/java/com/filmko/app/Admin.kt | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Admin.kt b/app/src/main/java/com/filmko/app/Admin.kt
+index a122701..4161f7e 100644
+--- a/app/src/main/java/com/filmko/app/Admin.kt
++++ b/app/src/main/java/com/filmko/app/Admin.kt
+@@ -153,7 +153,7 @@ fun AdminLoginDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
+ @Composable
+ fun AdminScreen(nav: Nav) {
+     val isAdmin by Repo.isAdmin.collectAsState()
+-    var sel by remember { mutableIntStateOf(0) }   // يفتح على المهام
++    var sel by remember { mutableIntStateOf(0) }   // يفتح على المحتوى
+     var sub by remember { mutableIntStateOf(0) }
+     // رجوع الإدارة: من أي قسم فرعي بيرجع لمجموعة الأقسام، ومنها لأول قسم. مابيخرجش من الإدارة —
+     // الخروج بيبقى بس من سهم الإدارة فوق أو زرار خروج
+@@ -168,11 +168,11 @@ fun AdminScreen(nav: Nav) {
+         }
+     }
+ 
+-    // ترتيب الأقسام زي ما المستخدم بيستخدمها: المهام الأول، وبعدين المحتوى والإعلانات والبلاغات،
++    // ترتيب الأقسام: المحتوى الأول (زي ما الإدارة بتفتح عليه)، وبعده المهام والإعلانات والبلاغات،
+     // ونظام برو في الآخر. كل قسم فرعي ليه رقمه في when تحت، والتبديل بينها بيحافظ على شاشاته
+     val chips = listOf(
+-        "المهام" to listOf("المهام"),
+         "المحتوى" to listOf("المحتوى", "QR"),
++        "المهام" to listOf("المهام"),
+         "الإعلانات" to listOf("زر ادعمنا"),
+         "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة"),
+         "نظام برو" to listOf("نظام برو")
+@@ -202,9 +202,9 @@ fun AdminScreen(nav: Nav) {
+             }
+         }
+         Box(Modifier.fillMaxWidth().weight(1f)) { when (sel * 10 + sub) {
+-            0 -> TasksTab()
+-            10 -> ContentTab(nav)
+-            11 -> QrTab(nav)
++            0 -> ContentTab(nav)
++            1 -> QrTab(nav)
++            10 -> TasksTab()
+             20 -> AdsTab()
+             30 -> ReportsTab(nav) { id -> ChatAdmin.target.value = id; sel = 3; sub = 1 }
+             31 -> ChatAdminTab()
+-- 
+2.34.1
+
+
+From 6fb4770d18606f02550d497881a5de0ee78128b4 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 10:28:23 +0200
+Subject: [PATCH 14/16] tokens: the empty screen stops lying, and the old
+ tokens can be brought over
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Three things were wrong on a device that has just been shipped the section:
+
+- an unreadable store rendered exactly like an empty one: readMap() returned null for a
+  missing document, a timeout, a permission error and a sealed document without the key,
+  and the UI said مفيش توكن لسه in all four cases. PoolRows now keeps Read.EMPTY vs
+  Read.FAILED with the reason, the list page, every section page and PoolCard say which.
+- «N توكن شغال» counted rows whose token and repo were merely filled in. It counts rows
+  whose last real verification succeeded (Row.verified), which is what the strip reads.
+- nothing ever migrated the tokens that already work on the device: they sit in
+  secrets/exttargets (upload places) and the video source chain, while the new section
+  reads secrets/poolrows, which had never been written. A one-tap card now offers them
+  and imports each one only after a real verification; a token that fails is removed
+  again and counted as needing a new token.
+---
+ app/src/main/java/com/filmko/app/PoolCard.kt |  8 +-
+ app/src/main/java/com/filmko/app/PoolRows.kt | 83 +++++++++++++++++++-
+ app/src/main/java/com/filmko/app/SystemV2.kt | 55 ++++++++++++-
+ 3 files changed, 139 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/PoolCard.kt b/app/src/main/java/com/filmko/app/PoolCard.kt
+index 6234e06..394937e 100644
+--- a/app/src/main/java/com/filmko/app/PoolCard.kt
++++ b/app/src/main/java/com/filmko/app/PoolCard.kt
+@@ -38,6 +38,7 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+     val scope = rememberCoroutineScope()
+     val rows by PoolRows.rows.collectAsState()
+     val busy by PoolRows.busy.collectAsState()
++    val read by PoolRows.read.collectAsState()
+     var msg by remember { mutableStateOf("") }
+     var tick by remember { mutableIntStateOf(0) }
+     var tgName by remember { mutableStateOf("") }
+@@ -52,7 +53,12 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String) {
+ 
+         val mine = rows.filter { it.kind == kind }
+         if (mine.isEmpty()) {
+-            Text("مفيش أماكن لسه. اضغط «$addLabel» وتابع الخطوات.", fontSize = 12.sp, color = C.Muted)
++            // «فاضي» و«مش قادر أقرا» حاجتين مختلفتين — القايمة الفاضية على خطأ قراءة كدبة على المستخدم
++            if (read == PoolRows.Read.FAILED) {
++                Text("مش قادر أقرأ مخزن الأماكن — القايمة الفاضية دي مش معناها إن مفيش حاجة محفوظة. جرّب تحديث الصفحة.", fontSize = 12.sp, color = C.Red)
++            } else {
++                Text("مفيش أماكن لسه. اضغط «$addLabel» وتابع الخطوات.", fontSize = 12.sp, color = C.Muted)
++            }
+         }
+ 
+         for (r in mine) {
+diff --git a/app/src/main/java/com/filmko/app/PoolRows.kt b/app/src/main/java/com/filmko/app/PoolRows.kt
+index a5a1297..583130f 100644
+--- a/app/src/main/java/com/filmko/app/PoolRows.kt
++++ b/app/src/main/java/com/filmko/app/PoolRows.kt
+@@ -58,10 +58,17 @@ object PoolRows {
+         val hasSecret: Boolean = false,
+         val status: String = "",
+         val statusAt: Long = 0L
+-    )
++    ) {
++        /** «شغال» معناها آخر تحقق حقيقي نجح — مش مجرد إن التوكن والمستودع متكتبين */
++        val verified: Boolean get() = status.startsWith("✓")
++    }
+ 
+     val rows = MutableStateFlow<List<Row>>(emptyList())
+     val busy = MutableStateFlow(false)
++    /** نتيجة آخر قراءة للمخزن: فاضي حاجة، ومش قادر أقرا حاجة تانية — والاتنين مش زي بعض */
++    enum class Read { UNKNOWN, EMPTY, OK, FAILED }
++    val read = MutableStateFlow(Read.UNKNOWN)
++    val readWhy = MutableStateFlow("")
+     @Volatile var loadedOnce = false
+         private set
+ 
+@@ -136,10 +143,26 @@ object PoolRows {
+     suspend fun load(kind: String? = null): List<Row> {
+         busy.value = true
+         try {
+-            val m = readMap()
++            var why = ""
++            var raw: Map<String, Any?>? = null
++            try { raw = readPrimary() } catch (e: Exception) { why = (e.message ?: "").take(120).ifBlank { "قراءة فشلت" } }
++            var m = try { plain(raw) } catch (e: Exception) { why = (e.message ?: "").take(120).ifBlank { "فك الختم فشل" }; null }
++            if (m == null) {
++                try {
++                    val alt = plain(readFromAlt())
++                    if (alt != null) { m = alt; why = "" }
++                } catch (e: Exception) { if (why.isBlank()) why = (e.message ?: "").take(120).ifBlank { "قراءة فشلت" } }
++            }
+             val ids = m?.keys.orEmpty().filter { it.endsWith("_KIND") }.map { it.removeSuffix("_KIND") }.sorted()
+             val out = ids.map { rowOf(m, it) }.filter { kind == null || it.kind == kind }
+             rows.value = out
++            when {
++                m != null -> { read.value = Read.OK; readWhy.value = "" }
++                // المستند موجود ومختوم ومفتاح الختم مش معانا: ده مش «فاضي»، ده «مش مقروء»
++                raw?.get("_c") != null -> { read.value = Read.FAILED; readWhy.value = "المستند مختوم ومفتاح الختم مش معانا" }
++                why.isNotBlank() -> { read.value = Read.FAILED; readWhy.value = why }
++                else -> { read.value = Read.EMPTY; readWhy.value = "" }
++            }
+             loadedOnce = true
+             return out
+         } finally { busy.value = false }
+@@ -282,6 +305,62 @@ object PoolRows {
+         try { Fleet.sync() } catch (_: Exception) {}
+     }
+ 
++    /**
++     * التوكنات اللي لسه محفوظة في المخزن الأقدم: أماكن الرفع (secrets/exttargets) وسلسلة رفع الفيديو.
++     * قراءة بس — مفيش كتابة هنا. القايمة دي هي اللي بتتقدم للمستخدم عشان ينقلها بضغطة بدل ما يلصقها تاني.
++     */
++    suspend fun legacyGithub(): List<Triple<String, String, String>> = withContext(Dispatchers.IO) {
++        val seen = LinkedHashMap<String, Triple<String, String, String>>()
++        try {
++            ExtRows.load()
++            for (r in ExtRows.rows.value.filter { it.provider == "github" }) {
++                val t = r.cred.trim()
++                if (t.isNotBlank()) seen.putIfAbsent(t, Triple(t, r.name.ifBlank { "GitHub" }, r.base.trim()))
++            }
++        } catch (_: Exception) {}
++        try {
++            Sources.loadAll()
++            for (it in Sources.items(Sources.VIDEO)) {
++                val t = it.key.trim()
++                if (t.isNotBlank()) seen.putIfAbsent(t, Triple(t, it.name.ifBlank { "GitHub" }, (it.extra["repo"] ?: "").trim()))
++            }
++        } catch (_: Exception) {}
++        seen.values.toList()
++    }
++
++    /**
++     * نقل التوكنات القديمة بضغطة: كل توكن بيتحقق منه هنا فعليًا قبل ما يفضل في القايمة.
++     * اللي مش شغال بيتشال تاني (مفيش صف ميت بيتساب)، وبيتقال للمستخدم إنه محتاج توكن جديد.
++     */
++    suspend fun importLegacyGithub(): String = withContext(Dispatchers.IO) {
++        val legacy = try { legacyGithub() } catch (e: Exception) { return@withContext "✗ " + friendlyErr(e) }
++        if (legacy.isEmpty()) return@withContext "مفيش توكنات قديمة"
++        val have = rows.value.filter { it.kind == GH }.mapNotNull { r -> try { field(r.id, "TOKEN") } catch (_: Exception) { null } }.toSet()
++        var ok = 0
++        var dead = 0
++        val bad = ArrayList<String>()
++        for ((tok, nm, repo) in legacy) {
++            if (tok in have) continue
++            val before = rows.value.map { it.id }.toSet()
++            val a = add(GH, nm.take(16))
++            if (!a.startsWith("✓")) { bad.add(a); continue }
++            val id = rows.value.firstOrNull { it.id !in before && it.kind == GH }?.id
++            if (id == null) { bad.add("✗ الصف الجديد مش ظاهر بعد الإضافة"); continue }
++            if (!setToken(id, tok).startsWith("✓")) { remove(id); bad.add("✗ التوكن مش اتحفظ"); continue }
++            if (Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo)) setField(id, "REPO", repo)
++            val v = verify(id)
++            if (v.startsWith("✓")) ok++ else { dead++; remove(id) }
++        }
++        try { load() } catch (_: Exception) {}
++        val head = when {
++            ok > 0 && dead == 0 -> "✓ اتنقل $ok توكن شغال"
++            ok > 0 -> "✓ اتنقل $ok توكن شغال · $dead توكن قديم مش شغال ومحتاج توكن جديد"
++            dead > 0 -> "✗ كل التوكنات القديمة مش شغالة ($dead) — محتاج توكن جديد"
++            else -> "مفيش جديد ينقل"
++        }
++        (head + if (bad.isEmpty()) "" else "\n" + bad.joinToString(" • ")).take(600)
++    }
++
+     suspend fun verify(id: String): String {
+         val m = readMap() ?: return "✗ مستند الأماكن مش مقروء — تحقق مستحيل من غير ما نقرا التوكن"
+         val row = rowOf(m, id)
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index caa4d5f..30f4a93 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -173,15 +173,16 @@ fun SystemV2() {
+         }
+         if (page == 0) {
+             val gh = poolRows.count { it.kind == PoolRows.GH }
+-            val ghOn = poolRows.count { it.kind == PoolRows.GH && it.on && it.ready }
++            val ghOn = poolRows.count { it.kind == PoolRows.GH && it.on && it.verified }
+             val mr = poolRows.count { it.kind in PoolRows.MIRROR_KINDS }
+-            val mrOn = poolRows.count { it.kind in PoolRows.MIRROR_KINDS && it.on && it.ready }
++            val mrOn = poolRows.count { it.kind in PoolRows.MIRROR_KINDS && it.on && it.verified }
+             val tg = poolRows.count { it.kind == PoolRows.TG }
+-            val tgOn = poolRows.count { it.kind == PoolRows.TG && it.on && it.ready }
++            val tgOn = poolRows.count { it.kind == PoolRows.TG && it.on && it.verified }
+             Column(
+                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
++                PoolReadState()
+                 SysNavRow("GH", "GitHub", "توكنات الرفع والنسخ", if (gh == 0) "مفيش توكن لسه" else "$ghOn شغال من $gh") { page = 1 }
+                 SysNavRow("MR", "المرايا", "مرايا GitHub وGitLab", if (mr == 0) "مفيش مرايا لسه" else "$mrOn شغال من $mr") { page = 2 }
+                 SysNavRow("TG", "تيليجرام", "بوتات القناة وحد الرفع", if (tg == 0) "مفيش بوت لسه" else "$tgOn شغال من $tg") { page = 3 }
+@@ -201,18 +202,20 @@ fun SystemV2() {
+                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
+                 verticalArrangement = Arrangement.spacedBy(12.dp)
+             ) {
++                PoolReadState()
+                 when (page) {
+                     // GitHub: إنشاء سريع، ربط التوكن، تحقق وإضافة، وبعدهم اللي شغال فعلًا
+                     1 -> {
+                         val gctx = LocalContext.current
+                         // العدد من نفس الصفوف اللي تحت — مفيش عدّاد على قاعدة تانية
+-                        val nSaved = poolRows.count { it.kind == PoolRows.GH && it.hasToken && it.ready }
++                        val nSaved = poolRows.count { it.kind == PoolRows.GH && it.hasToken && it.verified }
+                         WorkStep(1, "إنشاء سريع") {
+                             GhostButton("افتح صفحة التوكن", {
+                                 gctx.openUrl("https://github.com/settings/tokens/new?scopes=repo,workflow,delete_repo&description=filmko&default_expires_at=none")
+                             }, h = 36.dp)
+                         }
+                         WorkStatus(if (nSaved > 0) "✓ $nSaved توكن شغال" else "مفيش توكن شغال لسه", nSaved > 0)
++                        if (poolRows.none { it.kind == PoolRows.GH }) LegacyImportCard()
+                         SvcStatus("gh")
+                         WorkListTitle("التوكنات المضافة")
+                         PoolCard(
+@@ -283,6 +286,50 @@ fun SystemV2() {
+     }
+ }
+ 
++/** مخزن التوكنات لو مقروءش: بيتقال بصراحة، بدل ما القايمة الفاضية تتقري كأن مفيش حاجة محفوظة */
++@Composable
++private fun PoolReadState() {
++    val st by PoolRows.read.collectAsState()
++    val why by PoolRows.readWhy.collectAsState()
++    val scope = rememberCoroutineScope()
++    if (st != PoolRows.Read.FAILED) return
++    Column(
++        Modifier.fillMaxWidth().background(C.Card2, RoundedCornerShape(12.dp)).padding(10.dp),
++        verticalArrangement = Arrangement.spacedBy(6.dp)
++    ) {
++        Text("مش قادر أقرأ مخزن التوكنات — اللي تحت مش معناه إنه فاضي", fontSize = 12.sp, color = C.Red)
++        if (why.isNotBlank()) Text(why, fontSize = 11.sp, color = C.Muted)
++        GhostButton("حاول تاني", { scope.launch { try { PoolRows.load() } catch (_: Exception) {} } }, h = 34.dp)
++    }
++}
++
++/** توكنات النسخة القديمة: بتتعرض مرة واحدة، وبتتنقل بضغطة بعد تحقق حقيقي لكل واحد */
++@Composable
++private fun LegacyImportCard() {
++    val scope = rememberCoroutineScope()
++    var legacy by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
++    var msg by remember { mutableStateOf("") }
++    var busy by remember { mutableStateOf(false) }
++    LaunchedEffect(Unit) { legacy = try { PoolRows.legacyGithub() } catch (_: Exception) { emptyList() } }
++    if (legacy.isEmpty()) return
++    Column(
++        Modifier.fillMaxWidth().background(C.Card2, RoundedCornerShape(14.dp)).padding(12.dp),
++        verticalArrangement = Arrangement.spacedBy(8.dp)
++    ) {
++        Text("عندك ${legacy.size} توكن GitHub محفوظ من النسخة القديمة", fontSize = 13.sp, color = C.Soft, fontWeight = FontWeight.SemiBold)
++        Text("انقله بضغطة: كل توكن بيتحقق منه هنا الأول، واللي مش شغال مابيتسابش في القايمة.", fontSize = 12.sp, color = C.Muted)
++        GhostButton(if (busy) "بننقل…" else "انقل التوكنات القديمة", {
++            if (!busy) scope.launch {
++                busy = true
++                msg = try { PoolRows.importLegacyGithub() } catch (e: Exception) { "✗ " + friendlyErr(e) }
++                busy = false
++                legacy = try { PoolRows.legacyGithub() } catch (_: Exception) { emptyList() }
++            }
++        }, h = 38.dp)
++        if (msg.isNotBlank()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("✓")) C.Green else C.Red)
++    }
++}
++
+ /** صف في قايمة النظام: أيقونة، اسم القسم، وحالته، وبيفتح القسم */
+ @Composable
+ fun SysNavRow(badge: String, title: String, sub: String, state: String, onClick: () -> Unit) {
+-- 
+2.34.1
+
+
+From 43c123260292b222415dc5931420eba40fcd2a87 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 10:29:20 +0200
+Subject: [PATCH 15/16] tokens: the warning clears, names the account, and the
+ accounts are already there
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- SysLog dismissal is persisted: «تمام» used to live in memory only, so the same line came back
+  every time the panel opened and the condition never changed
+- the dead-token line names the token, its stored reason and the action (تبديل أو حذف) instead of
+  «N توكن فشل التحقق منه»
+- backup-place warnings name the place, the repo, the code and the action
+- first open of an empty token store now seeds it from the accounts already saved on the device
+  (upload places + the video source chain), each one verified before it stays, once only
+---
+ app/src/main/java/com/filmko/app/PoolRows.kt | 70 ++++++++++++++------
+ app/src/main/java/com/filmko/app/Storage.kt  |  4 +-
+ app/src/main/java/com/filmko/app/SystemV2.kt | 45 ++++++++++---
+ 3 files changed, 88 insertions(+), 31 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/PoolRows.kt b/app/src/main/java/com/filmko/app/PoolRows.kt
+index 583130f..47231bf 100644
+--- a/app/src/main/java/com/filmko/app/PoolRows.kt
++++ b/app/src/main/java/com/filmko/app/PoolRows.kt
+@@ -305,62 +305,90 @@ object PoolRows {
+         try { Fleet.sync() } catch (_: Exception) {}
+     }
+ 
++    /** صف من المخزن الأقدم: النوع، التوكن، الاسم، والمستودع أو الشات */
++    data class Legacy(val kind: String, val token: String, val name: String, val extra: String)
++
+     /**
+-     * التوكنات اللي لسه محفوظة في المخزن الأقدم: أماكن الرفع (secrets/exttargets) وسلسلة رفع الفيديو.
+-     * قراءة بس — مفيش كتابة هنا. القايمة دي هي اللي بتتقدم للمستخدم عشان ينقلها بضغطة بدل ما يلصقها تاني.
++     * الحسابات اللي لسه محفوظة في المخزن الأقدم: أماكن الرفع (secrets/exttargets) وسلسلة رفع الفيديو.
++     * قراءة بس — مفيش كتابة هنا، ومفيش توكن بيطلع من الجهاز في أي رد أو سجل.
+      */
+-    suspend fun legacyGithub(): List<Triple<String, String, String>> = withContext(Dispatchers.IO) {
+-        val seen = LinkedHashMap<String, Triple<String, String, String>>()
++    suspend fun legacyTokens(): List<Legacy> = withContext(Dispatchers.IO) {
++        val seen = LinkedHashMap<String, Legacy>()
+         try {
+             ExtRows.load()
+-            for (r in ExtRows.rows.value.filter { it.provider == "github" }) {
++            for (r in ExtRows.rows.value) {
+                 val t = r.cred.trim()
+-                if (t.isNotBlank()) seen.putIfAbsent(t, Triple(t, r.name.ifBlank { "GitHub" }, r.base.trim()))
++                if (t.isBlank()) continue
++                val lg = when (r.provider) {
++                    "github" -> Legacy(GH, t, r.name.ifBlank { "GitHub" }, r.base.trim())
++                    "telegram" -> Legacy(TG, t, r.name.ifBlank { "تيليجرام" }, r.base.trim())
++                    else -> null
++                }
++                if (lg != null) seen.putIfAbsent(lg.kind + "|" + t, lg)
+             }
+         } catch (_: Exception) {}
+         try {
+             Sources.loadAll()
+             for (it in Sources.items(Sources.VIDEO)) {
+                 val t = it.key.trim()
+-                if (t.isNotBlank()) seen.putIfAbsent(t, Triple(t, it.name.ifBlank { "GitHub" }, (it.extra["repo"] ?: "").trim()))
++                if (t.isNotBlank()) seen.putIfAbsent(GH + "|" + t, Legacy(GH, t, it.name.ifBlank { "GitHub" }, (it.extra["repo"] ?: "").trim()))
+             }
+         } catch (_: Exception) {}
+         seen.values.toList()
+     }
+ 
+     /**
+-     * نقل التوكنات القديمة بضغطة: كل توكن بيتحقق منه هنا فعليًا قبل ما يفضل في القايمة.
++     * نقل الحسابات القديمة: كل واحد بيتحقق منه هنا فعليًا قبل ما يفضل في القايمة.
+      * اللي مش شغال بيتشال تاني (مفيش صف ميت بيتساب)، وبيتقال للمستخدم إنه محتاج توكن جديد.
+      */
+-    suspend fun importLegacyGithub(): String = withContext(Dispatchers.IO) {
+-        val legacy = try { legacyGithub() } catch (e: Exception) { return@withContext "✗ " + friendlyErr(e) }
+-        if (legacy.isEmpty()) return@withContext "مفيش توكنات قديمة"
+-        val have = rows.value.filter { it.kind == GH }.mapNotNull { r -> try { field(r.id, "TOKEN") } catch (_: Exception) { null } }.toSet()
++    suspend fun importLegacy(): String = withContext(Dispatchers.IO) {
++        val legacy = try { legacyTokens() } catch (e: Exception) { return@withContext "✗ " + friendlyErr(e) }
++        if (legacy.isEmpty()) return@withContext "مفيش حسابات قديمة"
++        val have = rows.value.mapNotNull { r -> try { field(r.id, "TOKEN") } catch (_: Exception) { null } }.toSet()
+         var ok = 0
+         var dead = 0
+         val bad = ArrayList<String>()
+-        for ((tok, nm, repo) in legacy) {
+-            if (tok in have) continue
++        for (lg in legacy) {
++            if (lg.token in have) continue
+             val before = rows.value.map { it.id }.toSet()
+-            val a = add(GH, nm.take(16))
++            val a = add(lg.kind, lg.name.take(16))
+             if (!a.startsWith("✓")) { bad.add(a); continue }
+-            val id = rows.value.firstOrNull { it.id !in before && it.kind == GH }?.id
++            val id = rows.value.firstOrNull { it.id !in before && it.kind == lg.kind }?.id
+             if (id == null) { bad.add("✗ الصف الجديد مش ظاهر بعد الإضافة"); continue }
+-            if (!setToken(id, tok).startsWith("✓")) { remove(id); bad.add("✗ التوكن مش اتحفظ"); continue }
+-            if (Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(repo)) setField(id, "REPO", repo)
++            if (!setToken(id, lg.token).startsWith("✓")) { remove(id); bad.add("✗ التوكن مش اتحفظ"); continue }
++            when {
++                lg.kind == GH && Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$").matches(lg.extra) -> setField(id, "REPO", lg.extra)
++                lg.kind == TG && lg.extra.isNotBlank() -> setField(id, "CHAT", lg.extra)
++            }
+             val v = verify(id)
+             if (v.startsWith("✓")) ok++ else { dead++; remove(id) }
+         }
+         try { load() } catch (_: Exception) {}
+         val head = when {
+-            ok > 0 && dead == 0 -> "✓ اتنقل $ok توكن شغال"
+-            ok > 0 -> "✓ اتنقل $ok توكن شغال · $dead توكن قديم مش شغال ومحتاج توكن جديد"
+-            dead > 0 -> "✗ كل التوكنات القديمة مش شغالة ($dead) — محتاج توكن جديد"
++            ok > 0 && dead == 0 -> "✓ اتنقل $ok حساب شغال"
++            ok > 0 -> "✓ اتنقل $ok حساب شغال · $dead قديم مش شغال ومحتاج توكن جديد"
++            dead > 0 -> "✗ الحسابات القديمة مش شغالة ($dead) — محتاج توكن جديد"
+             else -> "مفيش جديد ينقل"
+         }
+         (head + if (bad.isEmpty()) "" else "\n" + bad.joinToString(" • ")).take(600)
+     }
+ 
++    private fun seedPrefs() = Repo.appCtx.getSharedPreferences("poolseed", android.content.Context.MODE_PRIVATE)
++
++    /**
++     * أول فتح للمخزن وهو فاضي: بنجيب الحسابات اللي متسجلة أصلًا على الجهاز بدل ما المستخدم يبدأ من قايمة فاضية.
++     * مرة واحدة بس، وبعد تحقق حقيقي لكل واحد.
++     */
++    suspend fun seedIfEmpty(): String = withContext(Dispatchers.IO) {
++        if (read.value != Read.EMPTY) return@withContext ""
++        if (seedPrefs().getBoolean("done", false)) return@withContext ""
++        val legacy = try { legacyTokens() } catch (_: Exception) { emptyList() }
++        if (legacy.isEmpty()) return@withContext ""
++        val msg = try { importLegacy() } catch (e: Exception) { "✗ " + friendlyErr(e) }
++        try { seedPrefs().edit().putBoolean("done", true).apply() } catch (_: Exception) {}
++        msg
++    }
++
+     suspend fun verify(id: String): String {
+         val m = readMap() ?: return "✗ مستند الأماكن مش مقروء — تحقق مستحيل من غير ما نقرا التوكن"
+         val row = rowOf(m, id)
+diff --git a/app/src/main/java/com/filmko/app/Storage.kt b/app/src/main/java/com/filmko/app/Storage.kt
+index 9b1eaed..a38a0ad 100644
+--- a/app/src/main/java/com/filmko/app/Storage.kt
++++ b/app/src/main/java/com/filmko/app/Storage.kt
+@@ -126,12 +126,12 @@ object Storage {
+             var okPlaces = 0
+             for (s in dests) {
+                 val repo = CloudBackup.resolveRepo(s)
+-                if (repo == null) { out.add(Line(2, "نسخ احتياطي ${s.name}: التوكن مش شغال")); continue }
++                if (repo == null) { out.add(Line(2, "نسخ احتياطي ${s.name}: التوكن مش شغال. بدّله أو احذف المكان من المزودين والربط")); continue }
+                 val r = Http.call("GET", "https://api.github.com/repos/$repo", CloudBackup.authH(s))
+                 when {
+                     r.code == 200 -> { okPlaces++; out.add(Line(0, "نسخ احتياطي ${s.name}: $repo شغال")) }
+                     r.code == -1 -> out.add(Line(1, "نسخ احتياطي ${s.name}: مفيش اتصال"))
+-                    else -> out.add(Line(2, "نسخ احتياطي ${s.name}: $repo مش متاح (${r.code}). الحساب/التوكن محتاج مراجعة"))
++                    else -> out.add(Line(2, "نسخ احتياطي ${s.name}: $repo مرفوض (${r.code}) — التوكن مش شغال. بدّله أو احذف المكان من المزودين والربط"))
+                 }
+             }
+             out.add(if (Vault.savedPass() != null) Line(0, "كلمة سر النسخ: محمّلة") else Line(2, "كلمة سر النسخ مش موجودة"))
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index 30f4a93..1aebfe7 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -65,6 +65,18 @@ object SysLog {
+     val events = MutableStateFlow<List<Pair<Long, String>>>(emptyList())
+     private fun p() = Repo.appCtx.getSharedPreferences("syslog", android.content.Context.MODE_PRIVATE)
+ 
++    /** «تمام» لازم يفضل محفوظ بعد ما التطبيق يتقفل، وإلا نفس الإنذار يرجع مستفز كل مرة */
++    fun loadDismissed() {
++        try { dismissed.value = p().getStringSet("dis", emptySet()).orEmpty().toSet() } catch (_: Exception) {}
++    }
++
++    fun dismiss(texts: Collection<String>) {
++        if (texts.isEmpty()) return
++        val s = (dismissed.value + texts).toList().takeLast(200).toSet()
++        dismissed.value = s
++        try { p().edit().putStringSet("dis", HashSet(s)).apply() } catch (_: Exception) {}
++    }
++
+     /** أقصى عدد سطور محفوظة، وأقصى عمر ليوم واحد — المسح اليومي بيحصل عند كل تحميل. */
+     private const val CAP = 40
+     private const val MAX_AGE_MS = 24L * 60 * 60 * 1000
+@@ -79,6 +91,7 @@ object SysLog {
+                 .takeLast(CAP)
+             events.value = kept
+             if (kept.size != a.length()) save(kept)
++            loadDismissed()
+         } catch (_: Exception) { }
+     }
+ 
+@@ -136,7 +149,7 @@ fun SysBar() {
+         if (fo.isNotBlank()) Text("وقعت قاعدة البيانات $fo وتحوّل النظام للبديل تلقائي وبقى هو الأساسي", fontSize = 12.sp, color = androidx.compose.ui.graphics.Color.White)
+         fresh.forEach { Text(it.second, fontSize = 12.sp, color = androidx.compose.ui.graphics.Color.White) }
+         bad.forEach { Text("⚠ $it", fontSize = 12.sp, color = androidx.compose.ui.graphics.Color.White) }
+-        TextButton(onClick = { SysLog.markSeen(); DbSwitch.clearNotice(ctx); SysLog.dismissed.value = SysLog.dismissed.value + lines.filter { it.level == 2 }.map { it.text }; tick++ }) { Text("تمام", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp) }
++        TextButton(onClick = { SysLog.markSeen(); DbSwitch.clearNotice(ctx); SysLog.dismiss(lines.filter { it.level == 2 }.map { it.text }); tick++ }) { Text("تمام", color = androidx.compose.ui.graphics.Color.White, fontSize = 12.sp) }
+     }
+ }
+ 
+@@ -153,7 +166,13 @@ fun SystemV2() {
+     val token = remember { Integ.get(Integ.VIDLINK).key }
+     // صفوف التوكنات: مصدر واحد للحالة (شغال/محتاج مراجعة) للشريط اللي فوق
+     val poolRows by PoolRows.rows.collectAsState()
+-    LaunchedEffect(Unit) { try { PoolRows.load() } catch (_: Exception) {} }
++    // أول فتح للمخزن الفاضي: بنجيب التوكنات اللي متسجلة أصلًا على الجهاز (أماكن الرفع القديمة) ونتحقق منها.
++    // مرة واحدة بس، وكل واحد بيتحقق منه قبل ما يفضل — مفيش سر بيطلع من الجهاز ولا بيتقرا تاني
++    var seedMsg by remember { mutableStateOf("") }
++    LaunchedEffect(Unit) {
++        try { PoolRows.load() } catch (_: Exception) {}
++        seedMsg = try { PoolRows.seedIfEmpty() } catch (_: Exception) { "" }
++    }
+     Column(Modifier.fillMaxSize()) {
+         // إشعار خفيف: بيظهر بس جوه الإدارة، وبيختفي لوحده أول ما التوكن يرجع شغال. الضغط بيوديك عليه
+         // الخط بيقرا آخر نتيجة تحقق حقيقية محفوظة على الصف — مش تخمين من الشاشة
+@@ -168,9 +187,19 @@ fun SystemV2() {
+                 verticalAlignment = Alignment.CenterVertically
+             ) {
+                 Text("⚠", color = C.Red, fontSize = 13.sp)
+-                Text("  ${dead.size} توكن فشل التحقق منه — اضغط تروح له", fontSize = 12.sp, color = C.Soft)
++                val what = first.status.removePrefix("✗").trim().take(60).ifBlank { "التحقق فشل" }
++                Text(
++                    "  ${first.name}: $what — اضغط تبدّله أو تحذفه" + (if (dead.size > 1) " (+${dead.size - 1})" else ""),
++                    fontSize = 12.sp, color = C.Soft, maxLines = 2
++                )
+             }
+         }
++        if (seedMsg.isNotBlank()) {
++            Text(
++                seedMsg, fontSize = 12.sp, color = if (seedMsg.startsWith("✓")) C.Green else C.Muted,
++                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
++            )
++        }
+         if (page == 0) {
+             val gh = poolRows.count { it.kind == PoolRows.GH }
+             val ghOn = poolRows.count { it.kind == PoolRows.GH && it.on && it.verified }
+@@ -307,23 +336,23 @@ private fun PoolReadState() {
+ @Composable
+ private fun LegacyImportCard() {
+     val scope = rememberCoroutineScope()
+-    var legacy by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
++    var legacy by remember { mutableStateOf<List<PoolRows.Legacy>>(emptyList()) }
+     var msg by remember { mutableStateOf("") }
+     var busy by remember { mutableStateOf(false) }
+-    LaunchedEffect(Unit) { legacy = try { PoolRows.legacyGithub() } catch (_: Exception) { emptyList() } }
++    LaunchedEffect(Unit) { legacy = try { PoolRows.legacyTokens() } catch (_: Exception) { emptyList() } }
+     if (legacy.isEmpty()) return
+     Column(
+         Modifier.fillMaxWidth().background(C.Card2, RoundedCornerShape(14.dp)).padding(12.dp),
+         verticalArrangement = Arrangement.spacedBy(8.dp)
+     ) {
+-        Text("عندك ${legacy.size} توكن GitHub محفوظ من النسخة القديمة", fontSize = 13.sp, color = C.Soft, fontWeight = FontWeight.SemiBold)
++        Text("عندك ${legacy.size} حساب محفوظ من النسخة القديمة", fontSize = 13.sp, color = C.Soft, fontWeight = FontWeight.SemiBold)
+         Text("انقله بضغطة: كل توكن بيتحقق منه هنا الأول، واللي مش شغال مابيتسابش في القايمة.", fontSize = 12.sp, color = C.Muted)
+         GhostButton(if (busy) "بننقل…" else "انقل التوكنات القديمة", {
+             if (!busy) scope.launch {
+                 busy = true
+-                msg = try { PoolRows.importLegacyGithub() } catch (e: Exception) { "✗ " + friendlyErr(e) }
++                msg = try { PoolRows.importLegacy() } catch (e: Exception) { "✗ " + friendlyErr(e) }
+                 busy = false
+-                legacy = try { PoolRows.legacyGithub() } catch (_: Exception) { emptyList() }
++                legacy = try { PoolRows.legacyTokens() } catch (_: Exception) { emptyList() }
+             }
+         }, h = 38.dp)
+         if (msg.isNotBlank()) Text(msg, fontSize = 12.sp, color = if (msg.startsWith("✓")) C.Green else C.Red)
+-- 
+2.34.1
+
+
+From b9ec5c762afaa45527780624ff222bb595856433 Mon Sep 17 00:00:00 2001
+From: Instinct Agent <agent@instinct.com>
+Date: Mon, 7 Dec 2026 10:30:35 +0200
+Subject: [PATCH 16/16] =?UTF-8?q?=D9=86=D8=B8=D8=A7=D9=85=20=D8=A8=D8=B1?=
+ =?UTF-8?q?=D9=88:=20=D8=A7=D9=84=D9=85=D8=B2=D9=88=D8=AF=D9=8A=D9=86=20?=
+ =?UTF-8?q?=D9=88=D8=A7=D9=84=D8=B1=D8=A8=D8=B7=20removed?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- the PV row, its page and the whole ProvidersPanel (137 lines) are gone; the section is
+  GitHub / المرايا / تيليجرام, back behaviour unchanged
+- ProvidersPanel was called from exactly one place (the page switch), so nothing else in the app
+  referenced it; PROVS and provOf existed only for it and went with it
+- the backup-place warning no longer points at a screen that does not exist
+- link values stay in config where they were; only the screen is gone
+---
+ app/src/main/java/com/filmko/app/Storage.kt  |   4 +-
+ app/src/main/java/com/filmko/app/SystemV2.kt | 141 +------------------
+ 2 files changed, 3 insertions(+), 142 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Storage.kt b/app/src/main/java/com/filmko/app/Storage.kt
+index a38a0ad..4e553fc 100644
+--- a/app/src/main/java/com/filmko/app/Storage.kt
++++ b/app/src/main/java/com/filmko/app/Storage.kt
+@@ -126,12 +126,12 @@ object Storage {
+             var okPlaces = 0
+             for (s in dests) {
+                 val repo = CloudBackup.resolveRepo(s)
+-                if (repo == null) { out.add(Line(2, "نسخ احتياطي ${s.name}: التوكن مش شغال. بدّله أو احذف المكان من المزودين والربط")); continue }
++                if (repo == null) { out.add(Line(2, "نسخ احتياطي ${s.name}: التوكن المخزّن مش شغال")); continue }
+                 val r = Http.call("GET", "https://api.github.com/repos/$repo", CloudBackup.authH(s))
+                 when {
+                     r.code == 200 -> { okPlaces++; out.add(Line(0, "نسخ احتياطي ${s.name}: $repo شغال")) }
+                     r.code == -1 -> out.add(Line(1, "نسخ احتياطي ${s.name}: مفيش اتصال"))
+-                    else -> out.add(Line(2, "نسخ احتياطي ${s.name}: $repo مرفوض (${r.code}) — التوكن مش شغال. بدّله أو احذف المكان من المزودين والربط"))
++                    else -> out.add(Line(2, "نسخ احتياطي ${s.name}: $repo مرفوض (${r.code}) — التوكن المخزّن مش شغال"))
+                 }
+             }
+             out.add(if (Vault.savedPass() != null) Line(0, "كلمة سر النسخ: محمّلة") else Line(2, "كلمة سر النسخ مش موجودة"))
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index 1aebfe7..20984cc 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -160,7 +160,7 @@ fun SystemV2() {
+     // ومفيش أي حاجة من عالم القاعدة البديلة.
+     // مستويين: قايمة النظام، وجواها القسم اللي اتفتح. الرجوع بيرجع قسم واحد لفوق وبس
+     var page by remember { mutableIntStateOf(0) }
+-    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام", 4 to "المزودين والربط")
++    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام")
+     // رجوع النظام: من أي قسم بيرجع للقايمة، ومن القايمة مابيخرجش من الإدارة (الخروج بزر الإدارة نفسه)
+     BackHandler(enabled = page != 0) { page = 0 }
+     val token = remember { Integ.get(Integ.VIDLINK).key }
+@@ -215,7 +215,6 @@ fun SystemV2() {
+                 SysNavRow("GH", "GitHub", "توكنات الرفع والنسخ", if (gh == 0) "مفيش توكن لسه" else "$ghOn شغال من $gh") { page = 1 }
+                 SysNavRow("MR", "المرايا", "مرايا GitHub وGitLab", if (mr == 0) "مفيش مرايا لسه" else "$mrOn شغال من $mr") { page = 2 }
+                 SysNavRow("TG", "تيليجرام", "بوتات القناة وحد الرفع", if (tg == 0) "مفيش بوت لسه" else "$tgOn شغال من $tg") { page = 3 }
+-                SysNavRow("PV", "المزودين والربط", "الربط الأساسي والبديل لكل خدمة", "") { page = 4 }
+             }
+         } else {
+         Row(
+@@ -275,7 +274,6 @@ fun SystemV2() {
+                         "ضيف بوتات القناة. كل بوت بيرفع لوحده، وكل بوت زيادة بيرفع حد الرفع. الأجزاء بتتقسم عليهم بالترتيب، ولو بوت وقع الباقي بيكمّل.",
+                         "+ بوت جديد"
+                     )
+-                    4 -> ProvidersPanel()
+                     // الباقي (مش بيوصل له حد): شاشة تيليجرام القديمة، سايبة الكود بس مش معروضة
+                     else -> {
+                         val scope4 = rememberCoroutineScope()
+@@ -610,143 +608,6 @@ fun friendlyErr(e: Throwable): String {
+ }
+ 
+ 
+-// ======================= المزودين =======================
+-
+-// وصف بلغة واضحة لكل جزء: بيعمل إيه، بيستخدم أنهي حسابات، بيعتمد على إيه، وحالته دلوقتي
+-
+-data class ProvMeta(val key: String, val label: String, val role: String)
+-
+-val PROVS = listOf(
+-    ProvMeta("gitlab", "GitLab", "تشغيل ونسخ"),
+-    ProvMeta("huggingface", "Hugging Face", "تشغيل ونسخ"),
+-    ProvMeta("pixeldrain", "Pixeldrain", "تشغيل ونسخ"),
+-    ProvMeta("telegram-stream", "Telegram مشاهدة", "مشاهدة وتحميل"),
+-    ProvMeta("telegram", "Telegram نسخ", "نسخ احتياطي"),
+-    ProvMeta("cloudinary", "Cloudinary", "صور ومصغرات")
+-)
+-
+-fun provOf(u: String): String = when {
+-    u.startsWith("tg://-1006095424937") -> "telegram-stream"
+-    u.startsWith("tg://") -> "telegram"
+-    u.startsWith("kd://") -> "kdrive"
+-    u.startsWith("mf://") -> "mediafire"
+-    u.contains("gitlab.com") -> "gitlab"
+-    u.contains("pixeldrain.com") -> "pixeldrain"
+-    u.contains("huggingface.co") -> "huggingface"
+-    u.contains("cloudinary.com") -> "cloudinary"
+-    u.contains("pcloud.com") -> "pcloud"
+-    else -> "other"
+-}
+-
+-/** قسم المزودين: بيانات حقيقية من vmirrors وتقرير الفحص، اختبار حقيقي (فحص كامل على السيرفر + جس عينة مباشرة)، وتفعيل/تعطيل بيسري على السيرفر فورًا. */
+-@Composable
+-fun ProvidersPanel() {
+-    val scope = rememberCoroutineScope()
+-    var tick by remember { mutableIntStateOf(0) }
+-    var counts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+-    var samples by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+-    var testing by remember { mutableStateOf("") }
+-    var testMsg by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+-    LaunchedEffect(Unit) {
+-        GhStore.watch("hub/provider_state"); GhStore.watch("hub/storage_report")
+-        GhStore.listen("hub/") { tick++ }
+-        try {
+-            val qs = Repo.db.collection("vmirrors").get().await()
+-            val c = mutableMapOf<String, Int>(); val sm = mutableMapOf<String, String>()
+-            for (d in qs.documents) for ((_, v) in (d.data ?: emptyMap<String, Any?>())) {
+-                val arr = v as? List<*> ?: continue
+-                for (u in arr) {
+-                    val url = u as? String ?: continue
+-                    val pk = provOf(url); if (pk == "other") continue
+-                    c[pk] = (c[pk] ?: 0) + 1
+-                    if (!sm.containsKey(pk) && url.startsWith("http")) sm[pk] = url
+-                }
+-            }
+-            counts = c; samples = sm
+-        } catch (_: Throwable) {}
+-    }
+-    val st = remember(tick) { GhStore.doc("hub/provider_state").data ?: emptyMap() }
+-    val rep = remember(tick) {
+-        val js = GhStore.doc("hub/storage_report").getString("json")
+-        try { if (js != null) org.json.JSONObject(js) else null } catch (_: Throwable) { null }
+-    }
+-    val repAt = remember(tick) { GhStore.doc("hub/storage_report").getLong("at") ?: 0L }
+-
+-    // بنعرض بس المزودين اللي ليهم استخدام حقيقي أو متأكدين إنهم شغالين.
+-    // أي مزود مفيهوش نسخ ومش متأكد إنه شغال بيتشال من الشاشة خالص، مش يفضل رمادي.
+-    val visible = PROVS.filter { pm ->
+-        val enabled = (st[pm.key] as? Boolean) != false
+-        val cnt = counts[pm.key] ?: 0
+-        val ok = try {
+-            rep?.optJSONObject("providers")?.optJSONObject(pm.key)?.optBoolean("ok", false) ?: false
+-        } catch (_: Throwable) { false }
+-        cnt > 0 || (enabled && ok)
+-    }
+-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-        if (repAt > 0) Text("آخر فحص شامل: " + android.text.format.DateFormat.format("yyyy-MM-dd HH:mm", repAt * 1000), fontSize = 11.sp, color = C.Muted)
+-        if (visible.isEmpty()) Text("مفيش مزود تحميل مستخدم لسه", fontSize = 12.sp, color = C.Muted)
+-        visible.forEach { pm ->
+-            val enabled = (st[pm.key] as? Boolean) != false
+-            val cnt = counts[pm.key] ?: 0
+-            val bytes = try { rep?.optJSONObject("providers")?.optJSONObject(pm.key)?.optLong("bytes", 0) ?: 0 } catch (_: Throwable) { 0L }
+-            val msg = testMsg[pm.key] ?: ""
+-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    Column(Modifier.weight(1f)) {
+-                        Text(pm.label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
+-                        Text(pm.role, fontSize = 11.sp, color = C.Muted)
+-                    }
+-                    // قاعدة صادقة: ممنوع نكتب "شغال" لمزود مفعّل ومفيش وراه أي نسخة أو بايت
+-                    val hasData = cnt > 0 || bytes > 0
+-                    Text(
+-                        when { !enabled -> "موقوف"; hasData -> "شغال"; else -> "مفعّل — مفيش نسخ عليه" },
+-                        fontSize = 12.sp,
+-                        color = if (enabled && hasData) C.Soft else C.Red
+-                    )
+-                }
+-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+-                    Text("نسخ: $cnt", fontSize = 12.sp, color = C.Muted)
+-                    if (bytes > 0) Text("الحجم: %.1f جيجا".format(java.util.Locale.US, bytes / 1073741824.0), fontSize = 12.sp, color = C.Muted)
+-                }
+-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    OutlinedButton(onClick = {
+-                        if (testing.isEmpty()) scope.launch {
+-                            testing = pm.key
+-                            val out = StringBuilder()
+-                            val su = samples[pm.key]
+-                            if (su != null) {
+-                                try {
+-                                    val r = Http.call("GET", su, mapOf("Range" to "bytes=0-1023"))
+-                                    out.append(if (r.code in 200..299) "العينة المباشرة سليمة (${r.code})" else "العينة المباشرة فشلت (${r.code})")
+-                                } catch (_: Throwable) { out.append("العينة المباشرة فشلت") }
+-                            } else out.append("مفيش رابط مباشر (بيتفحص من السيرفر)")
+-                            try {
+-                                val repo = VidLink.repo(); val tok = VidLink.cfg().key.trim()
+-                                if (repo.isNotBlank() && tok.isNotBlank()) {
+-                                    Http.call("POST", "https://api.github.com/repos/$repo/actions/workflows/storage_care.yml/dispatches",
+-                                        mapOf("Authorization" to "Bearer $tok", "Accept" to "application/vnd.github+json"),
+-                                        org.json.JSONObject().put("ref", "main").put("inputs", org.json.JSONObject().put("dry", true)).toString())
+-                                    out.append(" — الفحص الشامل اتشغل، النتايج هتتحدث هنا خلال دقايق")
+-                                }
+-                            } catch (_: Throwable) {}
+-                            testMsg = testMsg + (pm.key to out.toString()); testing = ""
+-                        }
+-                    }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text(if (testing == pm.key) "بيختبر…" else "اختبار", fontSize = 12.sp) }
+-                    OutlinedButton(onClick = {
+-                        scope.launch {
+-                            try {
+-                                Repo.db.document("hub/provider_state").set(mapOf(pm.key to !enabled), com.google.firebase.firestore.SetOptions.merge()).await()
+-                                tick++
+-                            } catch (_: Throwable) {}
+-                        }
+-                    }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text(if (enabled) "تعطيل" else "تفعيل", fontSize = 12.sp) }
+-                }
+-                if (msg.isNotBlank()) Text(msg, fontSize = 11.sp, color = C.Muted)
+-            }
+-        }
+-    }
+-}
+-
+ /** تيليجرام: البوت والشات الحقيقيين من secrets/jobsecrets — نفس اللي الـ workflow بيقراه. */
+ @Composable
+ fun TelegramPanel() {
+-- 
+2.34.1
+

@@ -1,0 +1,102 @@
+name: redo-drain
+run-name: redo-drain
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: redo-drain
+  cancel-in-progress: false
+jobs:
+  drain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      WR: ${{ secrets.GH_PAT || github.token }}
+      RD: ${{ secrets.GH_RD1 || secrets.GH_PAT || github.token }}
+      REPO: ${{ github.repository }}
+      RD2: ${{ secrets.GH_RD2 }}
+      XTRA: ${{ secrets.GH_EXTRA }}
+      GH_FLEET: ${{ secrets.GH_FLEET }}
+      T0: "2026-12-04T18:45:00Z"
+      CAP: "20"
+    steps:
+      - uses: actions/checkout@v4
+      - name: re-fetch orphaned works from tools/redo_queue.tsv in order, routing each to the least-loaded account (jobs, adel, mostafa, every GH_EXTRA account), CAP in flight per account (no Firestore needed)
+        run: |
+          set -u
+          for t in "$RD" "$RD2"; do [ -n "$t" ] && echo "::add-mask::$t"; done
+          printf '%s\n' "$XTRA" | while read -r t; do [ -n "$t" ] && echo "::add-mask::$t"; done
+          [ -s tools/redo_queue.tsv ] || { echo "queue empty"; exit 0; }
+          # جدول الحسابات: GH_FLEET فيه كل الأسطول (repo|token) — نفس اللي app_build بيقراه.
+          # الشرط الوحيد: الحساب عنده توكن شغال وريبو فيه fetch.yml. مفيش شرط على اسم الريبو (ده اللي كان بيمنع ahmed).
+          : > /tmp/accts.txt
+          echo "$REPO|$WR" >> /tmp/accts.txt
+          add_pair() {
+            _r="$1"; _t="$2"
+            [ -n "${_r:-}" ] && [ -n "${_t:-}" ] || return 1
+            cut -d'|' -f1 /tmp/accts.txt 2>/dev/null | grep -qxF "$_r" && return 1
+            GH_TOKEN="$_t" gh api "repos/$_r" -q '.permissions.push' 2>/dev/null | grep -qx true || return 1
+            GH_TOKEN="$_t" gh api "repos/$_r/contents/.github/workflows/fetch.yml" -q .sha >/dev/null 2>&1 || return 1
+            echo "$_r|$_t" >> /tmp/accts.txt
+            return 0
+          }
+          if [ -n "${GH_FLEET:-}" ]; then
+            while IFS='|' read -r _fr _ft; do
+              [ -n "${_ft:-}" ] || continue
+              echo "::add-mask::$_ft"
+              add_pair "$_fr" "$_ft" || true
+              _fo="${_fr%%/*}"
+              for _rn in filmko-jobs filmko-pipeline filmko-videos filmko-ext; do
+                add_pair "$_fo/$_rn" "$_ft" || true
+              done
+            done <<< "$GH_FLEET"
+          else
+            add() { _t="$1"; [ -n "$_t" ] || return 0; _o=$(GH_TOKEN="$_t" gh api user -q .login 2>/dev/null) || return 0; for _rn in filmko-pipeline filmko-videos filmko-jobs filmko-ext; do add_pair "$_o/$_rn" "$_t" && return 0; done; return 0; }
+            add "$RD"; add "$RD2"
+            while read -r _t; do add "$_t"; done <<< "$XTRA"
+          fi
+          echo "accounts: $(wc -l < /tmp/accts.txt)"; cut -d'|' -f1 /tmp/accts.txt
+          : > /tmp/runs.tsv; : > /tmp/tags.txt; : > /tmp/load.txt; : > /tmp/hourly.txt; : > /tmp/hourly.txt
+          while IFS='|' read -r r t; do
+            GH_TOKEN="$t" gh api "repos/$r/actions/workflows/fetch.yml/runs?per_page=100" -q '.workflow_runs[]|[.display_title[6:],.status,.created_at]|@tsv' > /tmp/r1.tsv 2>/dev/null || continue
+            cat /tmp/r1.tsv >> /tmp/runs.tsv
+            n=$(awk -F'\t' '$2!="completed"' /tmp/r1.tsv | wc -l); echo "$n $r" >> /tmp/load.txt
+            h=$(awk -F'\t' -v c="$(date -u -d '-60 min' +%Y-%m-%dT%H:%M:%SZ)" '$3>=c' /tmp/r1.tsv | wc -l); echo "$h $r" >> /tmp/hourly.txt
+            h=$(awk -F'\t' -v c="$(date -u -d '-60 min' +%Y-%m-%dT%H:%M:%SZ)" '$3>=c' /tmp/r1.tsv | wc -l); echo "$h $r" >> /tmp/hourly.txt
+            GH_TOKEN="$t" gh release list -R "$r" -L 300 --json tagName -q '.[].tagName' >> /tmp/tags.txt 2>/dev/null || true
+          done < /tmp/accts.txt
+          cat /tmp/load.txt
+          # moved registry of EVERY account (a publish on a replica is recorded in that replica's own moved release)
+          : > /tmp/moved.txt
+          while IFS='|' read -r r t; do
+            GH_TOKEN="$t" gh release download moved -R "$r" -p moved.txt -O /tmp/m1.txt --clobber >/dev/null 2>&1 && cat /tmp/m1.txt >> /tmp/moved.txt
+          done < /tmp/accts.txt
+          echo "moved ids across accounts: $(sort -u /tmp/moved.txt | grep -c .)"
+          n=0; left=0
+          while IFS=$'\t' read -r id url doc ref; do
+            [ -n "$id" ] || continue
+            grep -qxF "$id" /tmp/moved.txt && continue
+            grep -qxF "v-$id" /tmp/tags.txt && continue
+            grep -qxF "det-$id" /tmp/tags.txt && continue
+            awk -F'\t' -v i="$id" -v t="$T0" '$1==i && $3>t{f=1} END{exit !f}' /tmp/runs.tsv && continue
+            left=$((left+1))
+            # سقف الساعة لكل ريبو: fetch.yml بيرفض أي dispatch لو الريبو عدّى 20 تشغيلة في آخر ساعة (loop guard)
+            bn=""; br=""; _h=0
+            while read -r _l _r; do
+              [ -n "${_r:-}" ] || continue
+              [ "$_l" -lt "$CAP" ] || continue
+              _hr=$(awk -v r="$_r" '$2==r{print $1}' /tmp/hourly.txt | head -1); [ -n "${_hr:-}" ] || _hr=0
+              [ "$_hr" -lt 20 ] || continue
+              bn="$_l"; br="$_r"; _h="$_hr"; break
+            done < <(sort -n /tmp/load.txt)
+            [ -n "$br" ] || { echo "hourly cap on every account ($(cat /tmp/hourly.txt | tr '\n' ' ')) - waiting for the next minute"; break; }
+            tok=$(grep -F "$br|" /tmp/accts.txt | head -1 | cut -d'|' -f2-)
+            args=(-f "id=$id" -f "url=$url" -f detach=1)
+            [ -n "$doc" ] && args+=(-f "doc_path=$doc")
+            [ -n "$ref" ] && args+=(-f "referer=$ref")
+            GH_TOKEN="$tok" gh workflow run fetch.yml -R "$br" "${args[@]}" && { echo "dispatched $id on $br (load $bn, hour $((_h+1))/20)"; n=$((n+1)); sed -i "s#^$bn $br\$#$((bn+1)) $br#" /tmp/load.txt; sed -i "s#^$_h $br\$#$((_h+1)) $br#" /tmp/hourly.txt; } || echo "dispatch failed $id on $br"
+            sleep 2
+          done < tools/redo_queue.tsv
+          echo "dispatched $n, still queued $left"

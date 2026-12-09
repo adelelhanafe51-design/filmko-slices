@@ -1,0 +1,88 @@
+name: guard-sweep
+run-name: guard-sweep ${{ inputs.sec }} ${{ inputs.pages }}
+on:
+  workflow_dispatch:
+    inputs:
+      sec:
+        description: "section: am | fm | as | fs (empty = all four)"
+        required: false
+        default: ""
+      pages:
+        description: "page list, e.g. 8,9,10 or 8-39 (one matrix job per page)"
+        required: true
+      max:
+        description: "max new works per page job"
+        required: false
+        default: "40"
+permissions:
+  contents: write
+  actions: write
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      pages: ${{ steps.p.outputs.pages }}
+    steps:
+      - id: p
+        run: |
+          set -eu
+          raw='${{ inputs.pages }}'
+          out=""
+          for part in $(printf '%s' "$raw" | tr ',' ' '); do
+            case "$part" in
+              *-*) a=${part%-*}; b=${part#*-}; i=$a
+                   while [ "$i" -le "$b" ]; do out="$out $i"; i=$((i+1)); done ;;
+              *) out="$out $part" ;;
+            esac
+          done
+          json=$(printf '%s\n' $out | jq -R . | jq -sc .)
+          echo "pages=$json" >> "$GITHUB_OUTPUT"
+          echo "planned pages: $json"
+  page:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        page: ${{ fromJson(needs.plan.outputs.pages) }}
+    concurrency:
+      group: guard-${{ inputs.sec }}-${{ matrix.page }}
+      cancel-in-progress: false
+    env:
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      GH_EXTRA: ${{ secrets.GH_EXTRA }}
+      SRC: akwam
+      MODE: old
+      MAX_ITEMS: ${{ inputs.max }}
+      MAX_PAGES: "1"
+      SEC_ONLY: ${{ inputs.sec }}
+      PAGES: ${{ matrix.page }}
+      FETCH_CAP: "20"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: one listing page, explicit page number (no cursor, no Firestore state)
+        run: |
+          set -u
+          bash tools/accts.sh || true
+          timeout 900 python3 tools/akwam.py || echo "page ${{ matrix.page }} hit the 15 min cap (or exited $?)"
+      - name: keep the local dedupe and skip ledger in the repo
+        if: always()
+        run: |
+          set -u
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add state/srckeys.tsv state/skipped.tsv 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -qm "guard-sweep: srckeys/skipped ledger (${{ inputs.sec }} p${{ matrix.page }})" || true
+            for i in 1 2 3; do git fetch -q origin main || true; git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true; git push -q origin HEAD:main && break || sleep $((i * 2)); done
+          fi

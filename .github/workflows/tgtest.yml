@@ -1,0 +1,78 @@
+name: tg test
+run-name: tg test - can the storage bot read every tg:// file id the catalog points at
+# تشخيص: بيقرا الفهرس الحي، ويجمع كل مرجع tg:// من /cat/k/<id>.json، ويسأل تيليجرام getFile
+# على كل رقم ملف بالتوكن اللي في الأسرار. بيطبع الأعداد بس. التوكن مش بيتطبع أبدًا.
+on:
+  push:
+    paths: ["tools/tgtest_trigger.txt"]
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      T1: ${{ secrets.TG_BOT_TOKEN }}
+      T2: ${{ secrets.TG_BOT_TOKEN_2 }}
+      T3: ${{ secrets.TG_BOT_TOKEN_3 }}
+    steps:
+      - name: getMe per bot + getFile on every tg:// ref in the live catalog
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse
+          from concurrent.futures import ThreadPoolExecutor
+          from collections import Counter
+          UA = {'User-Agent': 'Mozilla/5.0'}
+          def get(u, t=30):
+              return urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=t).read()
+          def tg(tok, method, params=None):
+              u = 'https://api.telegram.org/bot%s/%s' % (tok, method)
+              data = urllib.parse.urlencode(params).encode() if params else None
+              try:
+                  return json.loads(urllib.request.urlopen(urllib.request.Request(u, data=data), timeout=25).read())
+              except Exception as e:
+                  return {'ok': False, 'description': str(e)[:60]}
+          toks = [('bot1', os.environ.get('T1') or ''), ('bot2', os.environ.get('T2') or ''), ('bot3', os.environ.get('T3') or '')]
+          for n, tok in toks:
+              if not tok:
+                  print(n, 'getMe: empty secret'); continue
+              me = tg(tok, 'getMe')
+              r = me.get('result') or {}
+              print('%s getMe: %s %s id=%s' % (n, me.get('ok'), r.get('username'), r.get('id')))
+          tok = os.environ.get('T1') or ''
+          if not tok:
+              print('no TG_BOT_TOKEN - cannot test'); raise SystemExit(0)
+          idx = json.loads(get('https://filmko-main.web.app/cat/index.json'))
+          titles = idx.get('titles') or []
+          def k(i):
+              try: return json.loads(get('https://filmko-main.web.app/cat/k/%s.json' % i, 20))
+              except Exception: return {}
+          with ThreadPoolExecutor(12) as ex:
+              ks = list(ex.map(lambda t: (t['id'], k(t['id'])), titles))
+          refs = {}
+          for i, kk in ks:
+              for name, v in (kk.get('vm') or {}).items():
+                  for u in (v if isinstance(v, list) else [v]):
+                      if isinstance(u, str) and u.startswith('tg://'):
+                          refs[(i, u)] = True
+          print('titles=%d tg_refs=%d' % (len(titles), len(refs)))
+          items = list(refs)
+          def chk(pair):
+              i, ref = pair
+              fid = ref.split(':', 2)[-1]
+              r = tg(tok, 'getFile', {'file_id': fid})
+              if r.get('ok'):
+                  return 'ok'
+              d = str(r.get('description') or '')
+              if 'invalid file_id' in d: return 'invalid_file_id'
+              if 'not found' in d.lower(): return 'file_missing'
+              return 'other: ' + d[:40]
+          with ThreadPoolExecutor(8) as ex:
+              res = list(ex.map(chk, items))
+          c = Counter(res)
+          print('tg refs verdict:', dict(c))
+          bad = [items[n] for n, r in enumerate(res) if r != 'ok']
+          print('titles with at least one bad ref:', len({i for i, u in bad}))
+          print('BAD_TITLES ' + ' '.join(sorted({i for i, u in bad})))
+          for i, u in bad:
+              print('  bad', i, u[:70])
+          PY

@@ -1,0 +1,58 @@
+name: akwam card
+run-name: akwam card ${{ inputs.req || '' }}
+# بحث بالاسم على TMDb بس: مفيش تنزيل، مفيش مسح، مفيش إعادة تشغيل ذاتية.
+# سقف 3 دقايق، ومجموعة تزامن خاصة بيه، عشان الطلب ما يقفش ورا مسح طويل.
+# ولو فشل أو عدّى المدة، بيكتب حالة "failed" مع السبب — عشان التطبيق ما يفضلش مستني.
+on:
+  workflow_dispatch:
+    inputs:
+      req:
+        description: "الاسم المطلوب"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: akwam-card-only-${{ github.run_id }}
+  cancel-in-progress: true
+jobs:
+  card:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      SRC: akwam
+      MODE: card
+    steps:
+      - uses: actions/checkout@v4
+      - name: card lookup (3 min cap)
+        run: |
+          set -u
+          . tools/pjstatus.sh
+          _pjs_token || { echo "no firestore token"; exit 1; }
+          export PJS_TOK="$_PJS_TOK" PJS_PROJECT="$PJS_PROJECT"
+          timeout 180 python3 tools/akwam.py
+          rc=$?
+          echo "card rc=$rc"
+          if [ "$rc" -ne 0 ]; then
+            CARD_FAIL="كود الخروج $rc (مهلة 3 دقايق أو خطأ)" \
+            timeout 60 python3 tools/akwam.py || true
+            exit 1
+          fi
+      - name: never leave the app waiting
+        if: failure()
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          SRC: akwam
+          MODE: cardfail
+          CARD_FAIL: "خطوة البحث نفسها فشلت"
+        run: |
+          set -u
+          . tools/pjstatus.sh || exit 0
+          _pjs_token || exit 0
+          export PJS_TOK="$_PJS_TOK" PJS_PROJECT="$PJS_PROJECT"
+          timeout 60 python3 tools/akwam.py || true

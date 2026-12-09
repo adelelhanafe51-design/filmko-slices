@@ -1,0 +1,21 @@
+name: keyprobe
+run-name: keyprobe ${{ inputs.ids }}
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "space separated title ids"
+        required: true
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/keyprobe.mjs ${{ inputs.ids }}

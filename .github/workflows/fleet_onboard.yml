@@ -1,0 +1,80 @@
+name: fleet onboard
+run-name: fleet onboard ${{ inputs.owner }} (${{ inputs.mode }})
+on:
+  workflow_dispatch:
+    inputs:
+      owner:
+        description: expected login of the account behind FLEET_NEW_TOK
+        required: true
+      mode:
+        description: "sync = fetch.yml/tools only + register | full = also copy secrets"
+        default: sync
+permissions:
+  contents: write
+  actions: write
+jobs:
+  s:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      A: ${{ secrets.GH_PAT }}
+      NEW: ${{ secrets.FLEET_NEW_TOK }}
+      XTRA: ${{ secrets.GH_EXTRA }}
+      EXPECT: ${{ inputs.owner }}
+      MODE: ${{ inputs.mode }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      TG1: ${{ secrets.TG_BOT_TOKEN }}
+      TG2: ${{ secrets.TG_BOT_TOKEN_2 }}
+      TG3: ${{ secrets.TG_BOT_TOKEN_3 }}
+      TGCHAT: ${{ secrets.TG_CHAT_ID }}
+      TMDB: ${{ secrets.TMDB_KEY }}
+      PACK: ${{ secrets.PACK_PASS }}
+      ENC: ${{ secrets.ENC_KEY_B64 }}
+      HF: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { token: "${{ secrets.GH_PAT }}" }
+      - name: onboard the account
+        run: |
+          set -uo pipefail
+          for t in "$A" "$NEW" "$XTRA" "$FIREBASE_SA" "$SEAL_KEY"; do [ -n "$t" ] && echo "::add-mask::$t"; done
+          OWN=$(GH_TOKEN="$NEW" gh api user -q .login 2>/dev/null || true)
+          if [ -z "$OWN" ]; then echo "resolve: FAILED - token rejected by /user"; exit 1; fi
+          echo "resolve: $OWN"
+          if [ "$OWN" != "$EXPECT" ]; then echo "resolve: MISMATCH - token belongs to $OWN, expected $EXPECT"; exit 1; fi
+          if GH_TOKEN="$NEW" gh api "repos/$OWN/filmko-pipeline" -q .full_name >/dev/null 2>&1; then
+            echo "repo: exists"
+          else
+            GH_TOKEN="$NEW" gh repo create "$OWN/filmko-pipeline" --public --description "worker" >/dev/null && echo "repo: created" || { echo "repo: create FAILED"; exit 1; }
+          fi
+          d=$(mktemp -d)
+          if git clone -q "https://x:$NEW@github.com/$OWN/filmko-pipeline" "$d/r"; then
+            mkdir -p "$d/r/.github/workflows"
+            WF="fetch encode_seg encode_part enc publish_ext ext_watch seg_watch redo_drain ext_rescue"
+            for w in $WF; do [ -f ".github/workflows/$w.yml" ] && cp ".github/workflows/$w.yml" "$d/r/.github/workflows/$w.yml"; done
+            rm -rf "$d/r/tools"; cp -r tools "$d/r/tools"
+            if ( cd "$d/r" && git config user.name bot && git config user.email bot@users.noreply.github.com && git add -A && git commit -qm "onboard: workflows + tools from main" >/dev/null && git push -q origin HEAD ); then
+              echo "sync: pushed"
+            else
+              echo "sync: no changes"
+            fi
+          else
+            echo "sync: clone FAILED"
+          fi
+          if [ "$MODE" = "full" ]; then
+            for kv in FIREBASE_SA:"$FIREBASE_SA" SEAL_KEY:"$SEAL_KEY" TG_BOT_TOKEN:"$TG1" TG_BOT_TOKEN_2:"$TG2" TG_BOT_TOKEN_3:"$TG3" TG_CHAT_ID:"$TGCHAT" TMDB_KEY:"$TMDB" PACK_PASS:"$PACK" ENC_KEY_B64:"$ENC" HF_TOKEN:"$HF" GH_PAT:"$A" GH_RD1:"$A" GH_RD2:"$NEW"; do
+              n="${kv%%:*}"; v="${kv#*:}"
+              if [ -z "$v" ]; then echo "secret $n: empty in home repo, skipped"; continue; fi
+              printf '%s' "$v" | GH_TOKEN="$NEW" gh secret set "$n" -R "$OWN/filmko-pipeline" >/dev/null && echo "secret $n: set" || echo "secret $n: FAILED"
+            done
+          else
+            echo "secrets: skipped (mode=$MODE)"
+          fi
+          if printf '%s\n' "$XTRA" | grep -qxF "$NEW"; then
+            echo "extra: token already registered"
+          else
+            if [ -n "$XTRA" ]; then newx=$(printf '%s\n%s' "$XTRA" "$NEW"); else newx="$NEW"; fi
+            printf '%s' "$newx" | GH_TOKEN="$A" gh secret set GH_EXTRA -R "$GITHUB_REPOSITORY" >/dev/null && echo "extra: appended, entries now $(printf '%s\n' "$newx" | grep -c .)" || echo "extra: append FAILED"
+          fi
+          echo "done: $OWN"

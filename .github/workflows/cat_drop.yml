@@ -1,0 +1,39 @@
+name: cat drop
+run-name: cat drop ${{ inputs.ids }} dry=${{ inputs.dry }}
+on:
+  workflow_dispatch:
+    inputs:
+      ids: { description: "ids to drop from the static catalog and the seeds (comma separated)", required: true }
+      dry: { description: "true = print what would happen, write nothing", required: false, default: "true" }
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: cat-drop
+  cancel-in-progress: false
+jobs:
+  drop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: validate and edit (one commit, one git revert puts every entry back)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          node tools/cat_drop.mjs --ids "${{ inputs.ids }}" ${{ inputs.dry == 'true' && '--dry' || '' }}
+          if [ "${{ inputs.dry }}" = "true" ]; then echo "dry run: nothing committed, nothing deployed"; exit 0; fi
+          git config user.name "catalog-drop"; git config user.email "drop@local"
+          git add tools/cat_remove.json tools/cat_seed.json tools/cat_seed_auto.json
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          git commit -qm "catalog drop: ${{ inputs.ids }} (restore: git revert this commit)"
+          git push -q "https://x:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:main
+          git log --oneline -1
+      - name: rebuild and deploy the static catalog without those ids
+        if: ${{ inputs.dry != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run catalog_add.yml -R "$GITHUB_REPOSITORY" -f deploy=true

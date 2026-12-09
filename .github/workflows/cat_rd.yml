@@ -1,0 +1,14 @@
+name: cat rd
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/cat_rd.mjs
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}

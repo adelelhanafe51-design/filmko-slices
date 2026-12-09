@@ -1,0 +1,51 @@
+name: backup live
+run-name: backup live (push the static-source fix to the real backup repo, run it, report)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      TOK: ${{ secrets.FLEET_TOKEN_ADELEL }}
+      TARGET: adelelhanafe51-design/filmko-backup
+    steps:
+      - uses: actions/checkout@v4
+      - name: what the live backup.js looks like now
+        run: |
+          set -u
+          curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/contents/backup.js" | jq -r '.sha // "missing"' | sed 's/^/live backup.js sha: /'
+          curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/contents/backups/status.json" | jq -r '.content // ""' | tr -d '\n' | base64 -d 2>/dev/null | head -c 400; echo
+      - name: push the static-source backup.js (Firestore stays the first choice)
+        run: |
+          set -u
+          git clone -q "https://x-access-token:$TOK@github.com/$TARGET.git" /tmp/live
+          cp tools/bk_static_backup.js /tmp/live/backup.js
+          cd /tmp/live
+          git config user.name "filmko-agent"
+          git config user.email "agent@filmko.local"
+          git add backup.js
+          if git diff --cached --quiet; then echo "backup.js already identical"; else git commit -qm "backup: build the archive from the published catalog when Firestore fails (429)"; git push -q origin HEAD && echo "pushed $(git rev-parse --short HEAD)"; fi
+      - name: run it and wait
+        run: |
+          set -u
+          echo "enable http=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$TARGET/actions/workflows/backup.yml/enable")"
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$TARGET/actions/workflows/backup.yml/dispatches" -d '{"ref":"main","inputs":{"force":"true"}}')
+          echo "dispatch http=$code"
+          sleep 20
+          for i in $(seq 1 40); do
+            rid=$(curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/actions/runs?per_page=1" | jq -r '.workflow_runs[0].id')
+            st=$(curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/actions/runs/$rid" | jq -r '.status+" "+(.conclusion//"-")')
+            echo "run $rid: $st"
+            case "$st" in completed*) break;; esac
+            sleep 20
+          done
+          echo "--- steps ---"
+          jid=$(curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/actions/runs/$rid/jobs" | jq -r '.jobs[0].id')
+          curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/actions/runs/$rid/jobs" | jq -r '.jobs[0].steps[]|"\(.number) \(.name) \(.conclusion)"'
+          echo "--- log tail ---"
+          curl -s -L -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/actions/jobs/$jid/logs" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E "source=|titles|429|backup |status|ok|error" | tail -25
+          echo "--- status.json ---"
+          curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$TARGET/contents/backups/status.json" | jq -r '.content // ""' | tr -d '\n' | base64 -d 2>/dev/null | head -c 600; echo

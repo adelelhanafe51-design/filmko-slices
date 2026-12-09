@@ -1,0 +1,150 @@
+﻿2026-12-07T06:50:37.9912611Z Current runner version: '2.338.2'
+2026-12-07T06:50:37.9933109Z ##[group]Runner Image Provisioner
+2026-12-07T06:50:37.9933865Z Hosted Compute Agent
+2026-12-07T06:50:37.9934237Z Version: 20261111.635
+2026-12-07T06:50:37.9934818Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-12-07T06:50:37.9935343Z Build Date: 2026-11-11T01:49:01Z
+2026-12-07T06:50:37.9935809Z Worker ID: {0d8143ab-3841-45a7-a139-c9b65ccbc244}
+2026-12-07T06:50:37.9936231Z Region: centralus
+2026-12-07T06:50:37.9936653Z Cloud: Azure
+2026-12-07T06:50:37.9937023Z ##[endgroup]
+2026-12-07T06:50:37.9938004Z ##[group]Operating System
+2026-12-07T06:50:37.9938379Z Ubuntu
+2026-12-07T06:50:37.9938695Z 26.04.1
+2026-12-07T06:50:37.9939062Z LTS
+2026-12-07T06:50:37.9939445Z ##[endgroup]
+2026-12-07T06:50:37.9939818Z ##[group]Runner Image
+2026-12-07T06:50:37.9940233Z Image: ubuntu-26.04
+2026-12-07T06:50:37.9940621Z Version: 20261129.15.1
+2026-12-07T06:50:37.9941492Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-07T06:50:37.9942504Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+2026-12-07T06:50:37.9943156Z ##[endgroup]
+2026-12-07T06:50:37.9944003Z ##[group]GITHUB_TOKEN Permissions
+2026-12-07T06:50:37.9945790Z Contents: read
+2026-12-07T06:50:37.9946208Z Metadata: read
+2026-12-07T06:50:37.9946569Z Packages: read
+2026-12-07T06:50:37.9946912Z ##[endgroup]
+2026-12-07T06:50:37.9948510Z Secret source: Actions
+2026-12-07T06:50:37.9949608Z Cache mode: write
+2026-12-07T06:50:37.9950069Z Prepare workflow directory
+2026-12-07T06:50:38.0202300Z Prepare all required actions
+2026-12-07T06:50:38.0238956Z Getting action download info
+2026-12-07T06:50:38.2192618Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-07T06:50:38.3570155Z Complete job name: deploy
+2026-12-07T06:50:38.4234122Z ##[group]Run actions/checkout@v4
+2026-12-07T06:50:38.4234729Z with:
+2026-12-07T06:50:38.4235033Z   repository: aaaaaaaaaaaaaana-tech/filmko-jobs
+2026-12-07T06:50:38.4237201Z   token: ***
+2026-12-07T06:50:38.4237456Z   ssh-strict: true
+2026-12-07T06:50:38.4237720Z   ssh-user: git
+2026-12-07T06:50:38.4237987Z   persist-credentials: true
+2026-12-07T06:50:38.4238274Z   clean: true
+2026-12-07T06:50:38.4238542Z   sparse-checkout-cone-mode: true
+2026-12-07T06:50:38.4238842Z   fetch-depth: 1
+2026-12-07T06:50:38.4239093Z   fetch-tags: false
+2026-12-07T06:50:38.4239354Z   show-progress: true
+2026-12-07T06:50:38.4239626Z   lfs: false
+2026-12-07T06:50:38.4239872Z   submodules: false
+2026-12-07T06:50:38.4240136Z   set-safe-directory: true
+2026-12-07T06:50:38.4240438Z   allow-unsafe-pr-checkout: false
+2026-12-07T06:50:38.4240815Z ##[endgroup]
+2026-12-07T06:50:38.6654289Z Syncing repository: aaaaaaaaaaaaaana-tech/filmko-jobs
+2026-12-07T06:50:38.6655899Z ##[group]Getting Git version info
+2026-12-07T06:50:38.6656444Z Working directory is '/home/runner/work/filmko-jobs/filmko-jobs'
+2026-12-07T06:50:38.6657056Z [command]/usr/bin/git version
+2026-12-07T06:50:38.6674831Z git version 2.56.1
+2026-12-07T06:50:38.6687893Z ##[endgroup]
+2026-12-07T06:50:38.6700850Z Temporarily overriding HOME='/home/runner/work/_temp/4e73840c-a86a-4a83-894f-493cce8e5095' before making global git config changes
+2026-12-07T06:50:38.6702234Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-07T06:50:38.6705096Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/filmko-jobs/filmko-jobs
+2026-12-07T06:50:38.6772136Z Deleting the contents of '/home/runner/work/filmko-jobs/filmko-jobs'
+2026-12-07T06:50:38.6774573Z ##[group]Initializing the repository
+2026-12-07T06:50:38.6779357Z [command]/usr/bin/git init /home/runner/work/filmko-jobs/filmko-jobs
+2026-12-07T06:50:38.6873392Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-07T06:50:38.6874821Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-07T06:50:38.6876029Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-07T06:50:38.6877307Z hint: call:
+2026-12-07T06:50:38.6878018Z hint:
+2026-12-07T06:50:38.6878442Z hint: 	git config --global init.defaultBranch <name>
+2026-12-07T06:50:38.6878894Z hint:
+2026-12-07T06:50:38.6879240Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-07T06:50:38.6879896Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-07T06:50:38.6880391Z hint:
+2026-12-07T06:50:38.6880638Z hint: 	git branch -m <name>
+2026-12-07T06:50:38.6881048Z hint:
+2026-12-07T06:50:38.6881587Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-07T06:50:38.6882538Z Initialized empty Git repository in /home/runner/work/filmko-jobs/filmko-jobs/.git/
+2026-12-07T06:50:38.6893577Z [command]/usr/bin/git remote add origin https://github.com/aaaaaaaaaaaaaana-tech/filmko-jobs
+2026-12-07T06:50:38.6969502Z ##[endgroup]
+2026-12-07T06:50:38.6970708Z ##[group]Disabling automatic garbage collection
+2026-12-07T06:50:38.6971709Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-07T06:50:38.7007347Z ##[endgroup]
+2026-12-07T06:50:38.7008259Z ##[group]Setting up auth
+2026-12-07T06:50:38.7016663Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-07T06:50:38.7053403Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-07T06:50:38.7492168Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-07T06:50:38.7523713Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-07T06:50:38.7756423Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-07T06:50:38.7788871Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-07T06:50:38.8030195Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-07T06:50:38.8121357Z ##[endgroup]
+2026-12-07T06:50:38.8121869Z ##[group]Fetching the repository
+2026-12-07T06:50:38.8140040Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +59f0f84c66331275f7a6fb4fa6ae613aca2d51b9:refs/remotes/origin/main
+2026-12-07T06:50:39.2181520Z From https://github.com/aaaaaaaaaaaaaana-tech/filmko-jobs
+2026-12-07T06:50:39.2182754Z  * [new ref]         59f0f84c66331275f7a6fb4fa6ae613aca2d51b9 -> origin/main
+2026-12-07T06:50:39.2185599Z ##[endgroup]
+2026-12-07T06:50:39.2186402Z ##[group]Determining the checkout info
+2026-12-07T06:50:39.2187354Z ##[endgroup]
+2026-12-07T06:50:39.2192128Z [command]/usr/bin/git sparse-checkout disable
+2026-12-07T06:50:39.2245373Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-07T06:50:39.2274968Z ##[group]Checking out the ref
+2026-12-07T06:50:39.2279221Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-12-07T06:50:39.2435901Z Switched to a new branch 'main'
+2026-12-07T06:50:39.2438037Z branch 'main' set up to track 'origin/main'.
+2026-12-07T06:50:39.2450600Z ##[endgroup]
+2026-12-07T06:50:39.2492098Z [command]/usr/bin/git log -1 --format=%H
+2026-12-07T06:50:39.2516616Z 59f0f84c66331275f7a6fb4fa6ae613aca2d51b9
+2026-12-07T06:50:39.2718374Z ##[group]Run set -euo pipefail
+2026-12-07T06:50:39.2718838Z [36;1mset -euo pipefail[0m
+2026-12-07T06:50:39.2719338Z [36;1mnpx --yes wrangler@3 deploy 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[redacted]/g' | tail -20[0m
+2026-12-07T06:50:39.2750251Z shell: /usr/bin/bash -e {0}
+2026-12-07T06:50:39.2750581Z env:
+2026-12-07T06:50:39.2751114Z   CLOUDFLARE_API_TOKEN: ***
+2026-12-07T06:50:39.2751475Z   CLOUDFLARE_ACCOUNT_ID: 03f0c72aa6bcf6f094357d84e6429953
+2026-12-07T06:50:39.2752043Z ##[endgroup]
+2026-12-07T06:50:49.6253872Z 
+2026-12-07T06:50:49.6256463Z [33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+2026-12-07T06:50:49.6257650Z 
+2026-12-07T06:50:49.6258083Z   Please update to the latest version to prevent critical errors.
+2026-12-07T06:50:49.6259124Z   Run `npm install --save-dev wrangler@4` to update to the latest version.
+2026-12-07T06:50:49.6259656Z   After installation, run Wrangler with `npx wrangler`.
+2026-12-07T06:50:49.6260138Z 
+2026-12-07T06:50:49.6260259Z 
+2026-12-07T06:50:49.6260418Z Total Upload: 35.94 KiB / gzip: 9.93 KiB
+2026-12-07T06:50:49.6260796Z Your worker has access to the following bindings:
+2026-12-07T06:50:49.6261123Z - KV Namespaces:
+2026-12-07T06:50:49.6261397Z   - STATE: [redacted]
+2026-12-07T06:50:49.6261743Z Uploaded filmko-cron (1.38 sec)
+2026-12-07T06:50:49.6262171Z Deployed filmko-cron triggers (0.47 sec)
+2026-12-07T06:50:49.6262607Z   https://filmko-cron.maser0000000.workers.dev
+2026-12-07T06:50:49.6262971Z   schedule: * * * * *
+2026-12-07T06:50:49.6263234Z   schedule: */5 * * * *
+2026-12-07T06:50:49.6263536Z Current Version ID: [redacted]
+2026-12-07T06:50:49.6263709Z 
+2026-12-07T06:50:49.6264313Z Cloudflare collects anonymous telemetry about your usage of Wrangler. Learn more at https://github.com/cloudflare/workers-sdk/tree/main/packages/wrangler/telemetry.md
+2026-12-07T06:50:49.6378577Z Post job cleanup.
+2026-12-07T06:50:49.7028555Z [command]/usr/bin/git version
+2026-12-07T06:50:49.7071096Z git version 2.56.1
+2026-12-07T06:50:49.7102110Z Temporarily overriding HOME='/home/runner/work/_temp/f1861af3-3740-4e03-9a7c-1c47be67cde1' before making global git config changes
+2026-12-07T06:50:49.7103178Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-07T06:50:49.7107225Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/filmko-jobs/filmko-jobs
+2026-12-07T06:50:49.7157768Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-07T06:50:49.7200348Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-07T06:50:49.7517225Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-07T06:50:49.7546538Z http.https://github.com/.extraheader
+2026-12-07T06:50:49.7567448Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-07T06:50:49.7601473Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-07T06:50:49.7876902Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-07T06:50:49.7912083Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-07T06:50:49.8376551Z Cleaning up orphan processes
+2026-12-07T06:50:49.8686283Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

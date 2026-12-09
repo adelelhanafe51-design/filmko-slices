@@ -1,0 +1,57 @@
+name: tick
+run-name: tick (feeder every minute)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: tick
+  cancel-in-progress: false
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: dispatch every minute (feeder only - catalog add is event-driven + a 10-minute cron)
+        run: |
+          set -u
+          for i in 1 2 3 4 5; do
+            if bash tools/dispatch_guard.sh auto; then
+              if gh workflow run akwam.yml -R "$GITHUB_REPOSITORY" -f mode=auto >/dev/null 2>&1; then echo "feeder tick $i"; else echo "feeder tick $i failed"; fi
+            else echo "feeder tick $i skipped (guard running)"; fi
+            [ "$i" = 5 ] || sleep 60
+          done
+          # استمرار مضمون: الكرون بيتأخر أو بيقف، فالدورة تعيد تشغيل نفسها بدل ما المؤشر يوقف
+          gh workflow run tick.yml -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && echo "tick chained" || echo "tick chain failed"
+
+      # أمر المستخدم (8 Dec): النشر ما يستناش الدورة المجدولة. الكرون بتاع catalog_add بيتأخر ساعة
+      # تحت الحمل (شوفنا 00:31 و23:36 و22:39 بس)، فالتيك بيبص على release catadd: لو وصل عمل
+      # جديد بعد آخر بناء ناجح، يdispatch catalog_add على طول. الحسابات التابعة بترفع catadd هنا،
+      # فالطريقة دي بتنشر شغل كل المكنات من غير أي توكن جديد. (catalog_watch)
+      - name: نشر الكتالوج لما يوصل عمل جديد (event-driven)
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          export LC_ALL=C
+          last_build=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/catalog_add.yml/runs?status=success&per_page=1" -q '.workflow_runs[0].created_at' 2>/dev/null || echo "")
+          last_asset=$(gh release view catadd -R "$GITHUB_REPOSITORY" --json assets -q '[.assets[].createdAt] | max' 2>/dev/null || echo "")
+          echo "catalog_watch last_build=${last_build:-none} last_catadd_asset=${last_asset:-none}"
+          if [ -z "${last_asset:-}" ] || [ "${last_asset:-}" = "null" ]; then echo "catalog_watch: no catadd assets yet"; exit 0; fi
+          if [ -n "${last_build:-}" ] && ! [[ "$last_asset" > "$last_build" ]]; then echo "catalog_watch: nothing new since the last successful build"; exit 0; fi
+          # دورة اتبعتت في آخر 3 دقايق؟ (أول ما الدفعة تخلص بتبعت واحدة بنفسها) - مفيش داعي لتانية
+          last_any=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/catalog_add.yml/runs?per_page=1" -q '.workflow_runs[0].created_at' 2>/dev/null || echo "")
+          if [ -n "${last_any:-}" ]; then
+            age=$(( $(date -u +%s) - $(date -u -d "$last_any" +%s 2>/dev/null || echo 0) ))
+            if [ "$age" -lt 180 ]; then echo "catalog_watch: a run was created ${age}s ago - skip"; exit 0; fi
+          fi
+          # Adel 06:32: لو فيه تشغيلة catalog_add في الطابور أو شغالة، أي dispatch جديد بيلغيها (نفس الـconcurrency group)
+          # فمفيش بناء بيخلص أبدًا. بنسكت طول ما فيه واحدة مستنية/شغالة.
+          busy=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/catalog_add.yml/runs?per_page=5" -q '[.workflow_runs[]|select(.status=="pending" or .status=="in_progress")]|length' 2>/dev/null || echo 0)
+          if [ "${busy:-0}" -gt 0 ]; then echo "catalog_watch: a catalog run is already queued/running ($busy) - skip"; exit 0; fi
+          echo "catalog_watch: new catadd work since the last build - dispatching catalog add"
+          gh workflow run catalog_add.yml -R "$GITHUB_REPOSITORY" -f deploy=true && echo "catalog_watch: dispatched"

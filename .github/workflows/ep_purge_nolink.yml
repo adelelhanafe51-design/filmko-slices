@@ -1,0 +1,24 @@
+name: ep purge nolink
+run-name: purge link-less episode docs
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "1 = list only"
+        required: false
+        default: "0"
+permissions:
+  contents: read
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: purge
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+          DRY: ${{ inputs.dry }}
+        run: node tools/ep_purge_nolink.mjs 2>&1 | tail -30

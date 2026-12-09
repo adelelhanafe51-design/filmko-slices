@@ -1,0 +1,40 @@
+{
+ "at": "2026-12-09T18:12:49.120217+00:00",
+ "v30": 0,
+ "v60": 1,
+ "rate_per_hour": 1,
+ "stalled": true,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 5,
+   "queued": 26,
+   "pending": 0,
+   "oldest": {
+    "run": 48369884214,
+    "name": "canary source probe",
+    "age": 5
+   }
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 2,
+   "queued": 34,
+   "pending": 0,
+   "oldest": {
+    "run": 48369859258,
+    "name": "fetch ak110456caa9",
+    "age": 5
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  }
+ }
+}

@@ -1,0 +1,118 @@
+name: kick
+run-name: kick build+release ${{ inputs.patch || 'from push' }}
+# يشتغل من غير كوتة REST شخصية: بيستخدم توكن المستودع (GITHUB_TOKEN) عشان يطلق البناء،
+# يستنى، ياخد الـsha من الـlog، يعيد إنشاء الـrelease (يكسر كاش GitHub)، ويطلق النشر والتحديث.
+on:
+  push:
+    paths: ["tools/kick.txt"]
+  workflow_dispatch:
+    inputs:
+      patch: { required: true, default: "app_176.patch" }
+      code: { required: true, default: "176" }
+      name: { required: true, default: "2.8.91" }
+permissions:
+  contents: write
+  actions: write
+jobs:
+  kick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH: ${{ secrets.GITHUB_TOKEN }}
+      MT: ${{ secrets.MIRROR_TOKEN || secrets.GH_PAT || github.token }}
+      R: ${{ github.repository }}
+      PATCH: ${{ inputs.patch || 'app_176.patch' }}
+      CODE: ${{ inputs.code || '176' }}
+      NAME: ${{ inputs.name || '2.8.91' }}
+      MIRROR: aaaaaaaaaaaaaana-tech/filmko-mirror
+      URL: https://github.com/aaaaaaaaaaaaaana-tech/filmko-mirror/releases/download/app-latest/filmko.apk
+      CERT: 59b4ce7c7b5c230472888e229ec6eaf92e1a5ef60e6156b3a70d83458bdff117
+    steps:
+      - uses: actions/checkout@v4
+      - name: cancel older builds still running (never publish a superseded build)
+        run: |
+          set -u
+          for WF in app_publish.yml kick.yml; do
+            ids=$(curl -s -H "Authorization: Bearer $GH" "https://api.github.com/repos/$R/actions/workflows/$WF/runs?status=in_progress&per_page=20" | jq -r '.workflow_runs[].id')
+            for id in $ids; do
+              [ "$id" = "$GITHUB_RUN_ID" ] && continue
+              echo -n "cancel $WF $id: "
+              curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $GH" "https://api.github.com/repos/$R/actions/runs/$id/cancel"
+            done
+          done
+          sleep 25
+      - name: dispatch the build
+        run: |
+          set -eu
+          before=$(curl -s -H "Authorization: Bearer $GH" "https://api.github.com/repos/$R/actions/workflows/app_publish.yml/runs?per_page=1" | jq -r '.workflow_runs[0].id // 0')
+          echo "before=$before"
+          code=$(curl -s -o /tmp/d.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $GH" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$R/actions/workflows/app_publish.yml/dispatches" \
+            -d "{\"ref\":\"main\",\"inputs\":{\"ref\":\"rel-2.8.82-nofb\",\"patch\":\"$PATCH\",\"publish\":\"true\"}}")
+          echo "dispatch http=$code"; cat /tmp/d.json || true
+          [ "$code" = "204" ] || exit 1
+          echo "$before" > /tmp/before
+      - name: wait for the build
+        run: |
+          set -eu
+          before=$(cat /tmp/before)
+          for i in $(seq 1 50); do
+            sleep 30
+            j=$(curl -s -H "Authorization: Bearer $GH" "https://api.github.com/repos/$R/actions/workflows/app_publish.yml/runs?per_page=1")
+            id=$(echo "$j" | jq -r '.workflow_runs[0].id // 0')
+            st=$(echo "$j" | jq -r '.workflow_runs[0].status // ""')
+            cc=$(echo "$j" | jq -r '.workflow_runs[0].conclusion // ""')
+            echo "$(date -u +%H:%M:%S) run=$id $st $cc"
+            [ "$id" != "$before" ] || continue
+            if [ "$st" = "completed" ]; then
+              echo "RUN=$id" >> "$GITHUB_ENV"
+              [ "$cc" = "success" ] || { echo "BUILD FAILED"; exit 1; }
+              break
+            fi
+          done
+      - name: sha and size from the run log
+        run: |
+          set -eu
+          JID=$(curl -s -H "Authorization: Bearer $GH" "https://api.github.com/repos/$R/actions/runs/$RUN/jobs" | jq -r '.jobs[0].id')
+          LOC=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH" "https://api.github.com/repos/$R/actions/jobs/$JID/logs")
+          curl -sL --max-time 120 "$LOC" -o /tmp/build.log
+          L=$(grep -o 'sha256=[0-9a-f]* size=[0-9]*' /tmp/build.log | tail -1)
+          echo "log line: $L"
+          SHA=$(echo "$L" | sed 's/sha256=//; s/ size=.*//')
+          SZ=$(echo "$L" | sed 's/.*size=//')
+          [ -n "$SHA" ] && [ -n "$SZ" ] || { echo "no sha in log"; exit 1; }
+          echo "SHA=$SHA" >> "$GITHUB_ENV"; echo "SZ=$SZ" >> "$GITHUB_ENV"
+      - name: recreate both releases with this build (breaks the stale CDN)
+        run: |
+          set -eu
+          curl -sL --max-time 300 -o /tmp/a.apk "https://huggingface.co/datasets/maser0000000/filmko-storage/resolve/main/filmko.apk"
+          A=$(sha256sum /tmp/a.apk | cut -d' ' -f1)
+          echo "hf=$A want=$SHA size=$(stat -c%s /tmp/a.apk)"
+          [ "$A" = "$SHA" ] || { echo "HF NOT SERVING THIS BUILD"; exit 1; }
+          for RR in "$MIRROR" "$R"; do
+            TOK="$MT"; [ "$RR" = "$R" ] && TOK="$GH"
+            RID=$(curl -s -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$RR/releases/tags/app-latest" | jq -r '.id // empty')
+            echo "[$RR] old=$RID"
+            if [ -n "$RID" ]; then
+              curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$RR/releases/$RID"
+              curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$RR/git/refs/tags/app-latest"
+              sleep 2
+            fi
+            NEW=$(curl -s -X POST -H "Authorization: Bearer $TOK" "https://api.github.com/repos/$RR/releases" \
+              -d '{"tag_name":"app-latest","name":"app-latest","body":"Filmko APK (latest)","prerelease":true}' | jq -r '.id // empty')
+            echo "[$RR] new=$NEW"
+            [ -n "$NEW" ] || { echo "[$RR] recreate failed"; exit 1; }
+            curl -s -o /dev/null -w "[$RR] upload=%{http_code}\n" -X POST -H "Authorization: Bearer $TOK" \
+              -H "Content-Type: application/vnd.android.package-archive" --data-binary @/tmp/a.apk \
+              "https://uploads.github.com/repos/$RR/releases/$NEW/assets?name=filmko.apk"
+          done
+      - name: release + app.json + gitlab
+        run: |
+          set -eu
+          d() { curl -s -o /tmp/x.json -w "$1=%{http_code}\n" -X POST -H "Authorization: Bearer $GH" -H "Accept: application/vnd.github+json" \
+                 "https://api.github.com/repos/$R/actions/workflows/$1/dispatches" -d "$2"; }
+          d apk_gitlab.yml "{\"ref\":\"main\",\"inputs\":{\"sha\":\"$SHA\",\"url\":\"$URL\"}}"
+          d app_release.yml "{\"ref\":\"main\",\"inputs\":{\"latestCode\":\"$CODE\",\"latestName\":\"$NAME\",\"minCode\":\"$CODE\",\"apkUrl\":\"$URL\",\"apkSha256\":\"$SHA\",\"apkSize\":\"$SZ\",\"certSha256\":\"$CERT\",\"notesAr\":\"تحديث مهم\",\"project2\":\"\",\"apkUrls\":\"\"}}"
+          d cat_appjson.yml "{\"ref\":\"main\",\"inputs\":{\"latestCode\":\"$CODE\",\"latestName\":\"$NAME\",\"minCode\":\"$CODE\",\"apkUrl\":\"$URL\",\"apkSha256\":\"$SHA\",\"apkSize\":\"$SZ\",\"certSha256\":\"$CERT\",\"notesAr\":\"تحديث مهم\"}}"
+          echo "DONE code=$CODE name=$NAME sha=$SHA size=$SZ run=$RUN"

@@ -1,0 +1,24 @@
+﻿2026-12-07T06:50:30.0120355Z ##[group]Run set -u
+2026-12-07T06:50:30.0121025Z [36;1mset -u[0m
+2026-12-07T06:50:30.0121492Z [36;1mmiss=""[0m
+2026-12-07T06:50:30.0122143Z [36;1m[ -n "${GITLAB_TOKEN:-}" ] || miss="$miss secrets.GITLAB_TOKEN"[0m
+2026-12-07T06:50:30.0122841Z [36;1m[ -n "${GITLAB_BASE:-}" ] || miss="$miss vars.GITLAB_BASE"[0m
+2026-12-07T06:50:30.0123567Z [36;1m[ -n "${GITLAB_NAMESPACE:-}" ] || miss="$miss vars.GITLAB_NAMESPACE"[0m
+2026-12-07T06:50:30.0124226Z [36;1mif [ -n "$miss" ]; then[0m
+2026-12-07T06:50:30.0124711Z [36;1m  echo "mirror معطّل: ناقص:$miss"[0m
+2026-12-07T06:50:30.0125522Z [36;1m  echo "المطلوب: repo secret GITLAB_TOKEN (project/group access token بدور Maintainer وصلاحية write_repository)"[0m
+2026-12-07T06:50:30.0126603Z [36;1m  echo "و repo variables: GITLAB_BASE=https://gitlab.com و GITLAB_NAMESPACE=<المجموعة أو المستخدم>"[0m
+2026-12-07T06:50:30.0127386Z [36;1m  echo "مفيش أي حاجة اتبعتت ولا اتغيرت."[0m
+2026-12-07T06:50:30.0128158Z [36;1m  exit 0[0m
+2026-12-07T06:50:30.0128588Z [36;1mfi[0m
+2026-12-07T06:50:30.0129211Z [36;1mecho "mirror مفعّل -> ${GITLAB_BASE%/}/${GITLAB_NAMESPACE}"[0m
+2026-12-07T06:50:31.1342408Z shell: /usr/bin/bash -e {0}
+2026-12-07T06:50:31.1343417Z env:
+2026-12-07T06:50:31.1344467Z   GITLAB_TOKEN: ***
+2026-12-07T06:50:31.1344994Z   GITLAB_BASE: https://gitlab.com
+2026-12-07T06:50:31.1345565Z   GITLAB_NAMESPACE: filmko-group
+2026-12-07T06:50:31.1346329Z   GH_MIRROR_TOKEN: ***
+2026-12-07T06:50:31.1346814Z   OWNER: aaaaaaaaaaaaaana-tech
+2026-12-07T06:50:31.1347381Z   IN_REPOS: 
+2026-12-07T06:50:31.1348008Z ##[endgroup]
+2026-12-07T06:50:31.1972459Z mirror مفعّل -> https://gitlab.com/filmko-group

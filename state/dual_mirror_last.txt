@@ -1,0 +1,4 @@
+run 2026-12-08T19:06:21Z event=push target=obj limit=0
+target=obj limit=0
+firestore token ok
+SUMMARY ok=0 skip=0 fail=0 processed=0

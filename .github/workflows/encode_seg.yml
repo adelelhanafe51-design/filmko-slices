@@ -22,7 +22,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: encode-seg-${{ inputs.id }}-${{ inputs.idx }}-${{ github.run_id }}
+  group: encode-seg-${{ inputs.id }}-${{ inputs.idx }}
   cancel-in-progress: false
 jobs:
   seg:

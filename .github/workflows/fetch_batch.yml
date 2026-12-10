@@ -1,0 +1,131 @@
+name: fetch batch
+run-name: fetch batch ${{ inputs.items && 'manual' || 'auto' }}
+on:
+  workflow_dispatch:
+    inputs:
+      items:
+        description: "ids مفصولة بفاصلة (حد أقصى 20). فاضي = ياخد من tools/redo_queue.tsv"
+        required: false
+        default: ""
+      limit:
+        description: "أقصى عدد عناصر في الدفعة"
+        required: false
+        default: "20"
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: fetch-batch-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  batch:
+    runs-on: ubuntu-latest
+    # Adel 20:49 (7 Dec): السقف 240 دقيقة. سقف العنصر نفسه ما اتغيرش (7 دقايق سريع / 22 ترميز
+    # جوه fetch.yml)، والتقدم بيتسجل بعد كل عنصر فالتشغيلة الجديدة تكمّل من اللي بعده.
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_PAT: ${{ secrets.GH_PAT || github.token }}
+      REPO: ${{ github.repository }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      GH_FLEET_ADMIN: ${{ secrets.GH_FLEET_ADMIN }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      GH_FLEET: ${{ secrets.GH_FLEET }}
+      MIRROR_REPOS: ${{ secrets.MIRROR_REPOS }}
+      OBJ_ENDPOINT: ${{ secrets.OBJ_ENDPOINT }}
+      OBJ_BUCKET: ${{ secrets.OBJ_BUCKET }}
+      OBJ_KEY_ID: ${{ secrets.OBJ_KEY_ID }}
+      OBJ_SECRET: ${{ secrets.OBJ_SECRET }}
+      OBJ_PUBLIC_BASE: ${{ secrets.OBJ_PUBLIC_BASE }}
+      CUSTOM_ENDPOINTS: ${{ secrets.CUSTOM_ENDPOINTS }}
+      PIXELDRAIN_KEY: ${{ secrets.PIXELDRAIN_KEY }}
+      ITEMS_IN: ${{ inputs.items }}
+      LIMIT_IN: ${{ inputs.limit }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: استخرج جسم العنصر من fetch.yml (مصدر واحد للكود)
+        run: python3 tools/batch_body.py /tmp/one.sh
+      - name: جهّز قائمة العناصر
+        run: |
+          set -euo pipefail
+          : > /tmp/items.txt
+          if [ -n "${ITEMS_IN:-}" ]; then
+            # صيغتين: "id|url" لكل سطر (من الفيدر) أو "id" بس (والمصدر tools/redo_queue.tsv)
+            printf '%s\n' "$ITEMS_IN" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | while IFS='|' read -r i u; do
+              case "$i" in ''|*[!a-z0-9]*) continue ;; esac
+              if [ -z "${u:-}" ]; then
+                u="$(awk -F'\t' -v k="$i" '$1==k{print $2; exit}' tools/redo_queue.tsv 2>/dev/null || true)"
+              fi
+              printf '%s\t%s\n' "$i" "$u"
+            done | head -n "${LIMIT_IN:-20}" > /tmp/items.txt
+          else
+            head -n "${LIMIT_IN:-20}" tools/redo_queue.tsv | awk -F'\t' 'NF>1 && $1 ~ /^[a-z0-9]+$/{print $1"\t"$2}' > /tmp/items.txt
+          fi
+          # تخطّي العناصر اللي خلصت بنجاح في دفعة سابقة (علامة tools/batch_progress/<id>.json)
+          python3 tools/filter_done.py < /tmp/items.txt > /tmp/items.f.txt 2>/dev/null || cp /tmp/items.txt /tmp/items.f.txt
+          mv /tmp/items.f.txt /tmp/items.txt
+          echo "items:"; cat /tmp/items.txt
+      - name: شغّل العناصر واحد ورا التاني (سقف 7 دقايق للعنصر)
+        run: |
+          set -u
+          ok=0; bad=0; skipped=0
+          while IFS=$'\t' read -r id url; do
+            [ -n "${id:-}" ] || continue
+            if ! python3 tools/claim_one.py "$id"; then skipped=$((skipped+1)); echo "SKIP $id (محجوز)"; continue; fi
+            echo "=== ITEM $id start $(date -u +%H:%M:%S)"
+            _rc=0
+            ( export VID="$id" ITEM_ID="$id" IN_URL="${url:-}" URL="${url:-}" DETACH=1 PAR_TEST="" PRIO="" RESUME="" ADDQ=0 MAXQ="" DUR_TOL=60 REPLACEQ="" DOC_PATH_IN=""; timeout -k 5 1400 bash /tmp/one.sh ) || _rc=$?
+            if [ "$_rc" = 0 ]; then
+              ok=$((ok+1)); echo "=== ITEM $id OK"
+            else
+              bad=$((bad+1)); echo "=== ITEM $id FAILED rc=$_rc - البند يرجع الطابور (الحجز بيتمدد لوحده)"
+            fi
+            # علامة تقدم: الدفعة اللي بعدها تبدأ من العنصر اللي بعده، مش من الأول
+            python3 tools/mark_done.py "$id" "$_rc" 2>/dev/null || true
+          done < /tmp/items.txt
+          echo "BATCH RESULT ok=$ok failed=$bad skipped=$skipped"
+          # عدد الناجح بيتنقل للخطوة اللي بعدها: الدفعة اللي فيها نجاح واحد على الأقل بتkick الكتالوج
+          echo "OK=$ok" >> "$GITHUB_ENV"
+
+      # أمر المستخدم (8 Dec): مفيش استنى للدورة المجدولة - أول ما الدفعة تنجح، الكتالوج يتنشر على طول.
+      # catalog_add عنده concurrency group اسمه catalog-add بـcancel-in-progress:false، فلو الدورة
+      # المجدولة شغالة الـdispatch بيستنى في الطابور (مش بيتشغّل معاها)، ومفيش شغل مكرر ولا نشر متعارض.
+      # التوكنات بتتجرّب واحد ورا التاني (GH_RD1/GH_RD2/GH_EXTRA/GH_FLEET): اللي مالوش admin على
+      # المستودع الرئيسي بيرجع 403 وبنكمّل - الدفعة نفسها عمرها ما تفشل بسبب الخطوة دي.
+      - name: نشر فوري - kick كتالوج المستودع الرئيسي بعد دفعة ناجحة
+        if: ${{ success() && env.OK != '' && env.OK != '0' }}
+        env:
+          GH_HOME: ${{ vars.HOME_REPO || 'aaaaaaaaaaaaaana-tech/filmko-jobs' }}
+          C1: ${{ secrets.GH_RD1 || secrets.GH_PAT || github.token }}
+          C2: ${{ secrets.GH_RD2 }}
+          C3: ${{ secrets.GH_EXTRA }}
+          C4: ${{ secrets.GH_FLEET }}
+        run: |
+          echo "batch ok=$OK - dispatching home catalog add"
+          python3 - <<'PY' > /tmp/toks.txt
+          import os
+          out = []
+          for k in ("C1", "C2", "C3", "C4"):
+              for line in (os.environ.get(k) or "").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  if "|" in line:
+                      line = line.rsplit("|", 1)[1].strip()
+                  if line and line not in out:
+                      out.append(line)
+          print("\n".join(out))
+          PY
+          echo "token candidates: $(grep -c . /tmp/toks.txt || true)"
+          while read -r t; do
+            [ -n "$t" ] || continue
+            code=$(curl -s -o /tmp/d.json -w '%{http_code}' -X POST \
+              -H "Authorization: Bearer $t" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GH_HOME/actions/workflows/catalog_add.yml/dispatches" \
+              -d '{"ref":"main","inputs":{"deploy":"true"}}') || code=000
+            echo "catalog dispatch http=$code"
+            if [ "$code" = "204" ]; then echo "catalog kicked on $GH_HOME"; exit 0; fi
+            head -c 160 /tmp/d.json 2>/dev/null || true; echo
+          done < /tmp/toks.txt
+          echo "catalog dispatch: no token with admin on $GH_HOME - the batch still publishes on the next home cycle"
+          exit 0

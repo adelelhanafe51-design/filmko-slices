@@ -1,0 +1,186 @@
+diff --git a/app/src/main/java/com/filmko/app/GuardsTab.kt b/app/src/main/java/com/filmko/app/GuardsTab.kt
+index b997ac8..f5eda84 100644
+--- a/app/src/main/java/com/filmko/app/GuardsTab.kt
++++ b/app/src/main/java/com/filmko/app/GuardsTab.kt
+@@ -207,6 +207,12 @@ fun GuardsTab() {
+             Text("المسلسلات بتتفتح لما دعم الحلقات يخلص (sources.json series_enabled)", fontSize = 10.sp, color = C.Muted)
+         }
+ 
++        // الحراس التلاتة (أكوام / بالاسم / القديم) كانوا في تاب المهام واتنقلوا هنا: نفس الكروت
++        // بنفس المفاتيح ولينك المصدر وزرار الحفظ، تحت الأقسام مباشرة. مفيش نسخة تانية منهم في أي تاب.
++        AkwamGuardCard()
++        AkwamNameCard()
++        AkwamOldCard()
++
+         if (rows.isEmpty()) Text("بقرا الحالة من GitHub…", fontSize = 12.sp, color = C.Muted)
+ 
+         for (r in rows) {
+diff --git a/app/src/main/java/com/filmko/app/IntegUi.kt b/app/src/main/java/com/filmko/app/IntegUi.kt
+index 294ccc9..e06ce0a 100644
+--- a/app/src/main/java/com/filmko/app/IntegUi.kt
++++ b/app/src/main/java/com/filmko/app/IntegUi.kt
+@@ -575,9 +575,6 @@ fun TasksTab() {
+         Text("اكتب اسم العمل وحط رابط الرفع: التطبيق يجيب البيانات ويجهّز كل الجودات والتحميلات وينشر لوحده، وتقدر تقفل التطبيق.", color = C.Muted, fontSize = 12.sp)
+         TmdbQuickKey()
+         AutoAddCard()
+-        AkwamGuardCard()
+-        AkwamNameCard()
+-        AkwamOldCard()
+         StalledPrepCard()
+         JobsCard()
+         Spacer(Modifier.height(24.dp))
+diff --git a/app/src/main/java/com/filmko/app/PoolCard.kt b/app/src/main/java/com/filmko/app/PoolCard.kt
+index e8c1eef..6097698 100644
+--- a/app/src/main/java/com/filmko/app/PoolCard.kt
++++ b/app/src/main/java/com/filmko/app/PoolCard.kt
+@@ -70,7 +70,7 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String, deadFi
+         }
+ 
+         for (r in mine) {
+-            var edit by remember(tick, r.id, r.ready) { mutableStateOf(!r.ready) }
++            var edit by remember(tick, r.id, r.ready) { mutableStateOf(false) }
+             var delAsk by remember(tick, r.id) { mutableStateOf(false) }
+             var tok by remember(tick, r.id) { mutableStateOf("") }
+             var repo by remember(tick, r.id) { mutableStateOf(r.repo) }
+@@ -122,21 +122,6 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String, deadFi
+                                 fontSize = 10.sp,
+                                 color = if (r.status.startsWith("✗")) C.Red else if (r.status.startsWith("✓")) C.Green else C.Muted
+                             )
+-                        // رفع الآن: بينسخ النظام والمحتوى على المرايا المفعّلة في نفس اللحظة، بدل انتظار الجدولة اليومية.
+-                        // نفس مسار التفعيل (mirror_seed + mirror_sync) — مفيش مسار تاني بيستخدمه
+-                        if (r.kind == PoolRows.MGH || r.kind == PoolRows.GL) {
+-                            GhostButton(
+-                                if (busy) "بيبعت…" else "رفع الآن",
+-                                {
+-                                    scope.launch {
+-                                        msg = "…"
+-                                        msg = try { VideoMirror.seedAll() } catch (e: Exception) { "✗ " + friendlyErr(e) }
+-                                        tick++
+-                                    }
+-                                },
+-                                h = 32.dp
+-                            )
+-                        }
+                     }
+                     Switch(
+                         checked = r.on && r.ready,
+@@ -147,10 +132,9 @@ fun PoolCard(kind: String, title: String, hint: String, addLabel: String, deadFi
+ 
+                 if (edit) {
+                     when (r.kind) {
++                        // الماكينة = توكن وخلاص: مفيش مستودع ولا أي إعداد تاني
+                         PoolRows.GH -> {
+-                            Field("التوكن (repo + workflow)", tok, { tok = it.trim() }, secret = true, ltr = true)
+-                            Field("المستودع (owner/repo) — اختياري", repo, { repo = it.trim() }, ltr = true)
+-                            Text("سيب المستودع فاضي لو مش عايز تحدد واحد — التوكن هيعمل مستودعه ويظبطه لوحده.", fontSize = 11.sp, color = C.Muted)
++                            Field("توكن الماكينة (repo + workflow)", tok, { tok = it.trim() }, secret = true, ltr = true)
+                         }
+                         PoolRows.MGH -> {
+                             Field("التوكن (Contents: write)", tok, { tok = it.trim() }, secret = true, ltr = true)
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index 4b97152..94247b5 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -161,7 +161,7 @@ fun SystemV2() {
+     // ومفيش أي حاجة من عالم القاعدة البديلة.
+     // مستويين: قايمة النظام، وجواها القسم اللي اتفتح. الرجوع بيرجع قسم واحد لفوق وبس
+     var page by remember { mutableIntStateOf(0) }
+-    val titles = mapOf(1 to "GitHub", 2 to "المرايا", 3 to "تيليجرام")
++    val titles = mapOf(1 to "المكن", 2 to "المرايا", 3 to "تيليجرام")
+     // رجوع النظام: من أي قسم بيرجع للقايمة، ومن القايمة مابيخرجش من الإدارة (الخروج بزر الإدارة نفسه)
+     BackHandler(enabled = page != 0) { page = 0 }
+     val token = remember { Integ.get(Integ.VIDLINK).key }
+@@ -184,24 +184,8 @@ fun SystemV2() {
+     Column(Modifier.fillMaxSize()) {
+         // إشعار خفيف: بيظهر بس جوه الإدارة، وبيختفي لوحده أول ما التوكن يرجع شغال. الضغط بيوديك عليه
+         // الخط بيقرا آخر نتيجة تحقق حقيقية محفوظة على الصف — مش تخمين من الشاشة
+-        val dead = poolRows.filter { it.status.startsWith("✗") }
+-        if (dead.isNotEmpty()) {
+-            val first = dead.first()
+-            Row(
+-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)
+-                    .clip(RoundedCornerShape(12.dp)).background(C.Card2)
+-                    .clickable { page = when (first.kind) { PoolRows.TG -> 3; PoolRows.S3 -> 4; PoolRows.MGH, PoolRows.GL -> 2; else -> 1 } }
+-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+-                verticalAlignment = Alignment.CenterVertically
+-            ) {
+-                Text("⚠", color = C.Red, fontSize = 13.sp)
+-                val what = first.status.removePrefix("✗").trim().take(60).ifBlank { "التحقق فشل" }
+-                Text(
+-                    "  ${first.name}: $what — اضغط تبدّله أو تحذفه" + (if (dead.size > 1) " (+${dead.size - 1})" else ""),
+-                    fontSize = 12.sp, color = C.Soft, maxLines = 2
+-                )
+-            }
+-        }
++        // شريط أحمر كان بيكرر نفس اللي كل كارت بيقوله عن حالته (ميت / محتاج توكن) — اتشال.
++        // الحالة مكانها الكارت نفسه، مرة واحدة، والصفوف الواقعة بتتقدم فوق.
+         if (seedMsg.isNotBlank()) {
+             Text(
+                 seedMsg, fontSize = 12.sp, color = if (seedMsg.startsWith("✓")) C.Green else C.Muted,
+@@ -220,7 +204,7 @@ fun SystemV2() {
+                 verticalArrangement = Arrangement.spacedBy(10.dp)
+             ) {
+                 PoolReadState()
+-                SysNavRow("GH", "GitHub", "توكنات الرفع والنسخ", if (gh == 0) "مفيش توكن لسه" else "$ghOn شغال من $gh") { page = 1 }
++                SysNavRow("GH", "المكن", "حساب بيتشغّل بتوكن واحد", if (gh == 0) "مفيش ماكينة لسه" else "$ghOn شغالة من $gh") { page = 1 }
+                 SysNavRow("MR", "المرايا", "نسخة النظام على GitHub وGitLab", if (mr == 0) "مفيش مرايا لسه" else "$mrOn شغال من $mr") { page = 2 }
+                 SysNavRow("TG", "تيليجرام", "بوتات القناة وحد الرفع", if (tg == 0) "مفيش بوت لسه" else "$tgOn شغال من $tg") { page = 3 }
+             }
+@@ -253,10 +237,10 @@ fun SystemV2() {
+                         WorkStatus(if (nSaved > 0) "✓ $nSaved توكن شغال" else "مفيش توكن شغال لسه", nSaved > 0)
+                         if (poolRows.none { it.kind == PoolRows.GH }) LegacyImportCard()
+                         SvcStatus("gh")
+-                        WorkListTitle("التوكنات المضافة")
++                        WorkListTitle("المكن")
+                         PoolCard(
+-                            PoolRows.GH, "توكنات GitHub",
+-                            "كل توكن بيرفع لنفسه ويظبط مستودعه لوحده. كل اللي مفعّل بياخد شغل في نفس الوقت، ولو واحد وقع نصيبه بيتوزع على الباقي. مفيش أساسي ومفيش بديل.",
++                            PoolRows.GH, "المكن",
++                            "كل ماكينة توكنها بس. أول ما التوكن يتحط صح بتشتغل لوحدها وتعمل مستودعها وتظبطه، وكل اللي شغال بياخد شغل في نفس الوقت. لو واحدة وقعت نصيبها بيتوزع على الباقي.",
+                             "+ توكن جديد"
+                         )
+                     }
+@@ -275,14 +259,14 @@ fun SystemV2() {
+                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                             PoolCard(
+                                 PoolRows.MGH, "مرايا GitHub",
+-                                "نسخة من النظام اللي شغال: الوركفلوات وأدوات التشغيل وإعدادات الحراس والطابور والحالة، وفهرس المحتوى، وبايتات الفيديو المشفّرة. الصق التوكن وهو يتحقق ويعمل المستودع ويربط نفسه، والنسخة تبدأ لوحدها في نفس اللحظة وبعدها كل يوم.",
++                                "نسخة من النظام والمحتوى. الصق التوكن وهو يتحقق ويعمل المستودع لوحده.",
+                                 "+ مرآة GitHub"
+                             )
+                             }
+                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                             PoolCard(
+                                 PoolRows.GL, "مرايا GitLab",
+-                                "مرآة كاملة على GitLab: نفس النظام ونفس المحتوى — الوركفلوات وأدوات التشغيل وإعدادات الحراس والحالة وفهرس المحتوى وبايتات الفيديو المشفّرة. الصق التوكن وهو يتحقق ويعمل المشروع ويربط نفسه ويرفع كل حاجة لنفسه، والنسخة بتتحدّث لوحدها مع كل جديد.",
++                                "نسخة كاملة على GitLab. الصق التوكن وهو يتحقق ويعمل المشروع لوحده.",
+                                 "+ مرآة GitLab"
+                             )
+                             }
+@@ -293,20 +277,12 @@ fun SystemV2() {
+                     3 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                         // اللي واقع فوق بتحذير أحمر، والصفوف الواقعة تحت بالأحمر وبتتقدم قبل الشغالة
+                         val deadBots = poolRows.filter { it.kind == PoolRows.TG && it.status.startsWith("✗") }
+-                        if (deadBots.isNotEmpty()) {
+-                            Column(
+-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+-                                    .background(Color(0x33FF5252)).padding(10.dp),
+-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+-                            ) {
+-                                Text("⚠ ${deadBots.size} بوت واقع — الباقي شغال بدله، والواقع تحت بالأحمر",
+-                                    color = C.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+-                                for (d in deadBots) Text(
+-                                    "• " + d.name + ": " + d.status.removePrefix("✗").trim().take(70),
+-                                    color = C.Red, fontSize = 11.sp
+-                                )
+-                            }
+-                        }
++                        // كان هنا بلوك أحمر بيسرد كل بوت واقع، والكروت تحت بتقول نفس الحالة بنفس التفاصيل.
++                        // سطر واحد بالعدد يكفي، والتفاصيل مكانها الكارت.
++                        if (deadBots.isNotEmpty()) Text(
++                            "⚠ ${deadBots.size} بوت واقع — التفاصيل على الكارت",
++                            color = C.Red, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
++                        )
+                         WorkerSeeded()
+                         PoolCard(
+                             PoolRows.TG, "بوتات القناة",

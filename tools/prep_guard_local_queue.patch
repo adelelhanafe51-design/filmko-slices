@@ -1,0 +1,2179 @@
+From 1d0a21f80af498545d551f5c41a8d5d480449448 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.app>
+Date: Mon, 7 Dec 2026 09:41:20 +0200
+Subject: [PATCH 1/5] prep guard: local durable queue (Firestore write-only
+ journal), terminal states, run deadline, source as a setting
+
+---
+ app/src/main/java/com/filmko/app/Prep.kt      | 148 +++++++---
+ .../main/java/com/filmko/app/PrepEngine.kt    |  68 ++++-
+ app/src/main/java/com/filmko/app/PrepMatch.kt | 162 +++++++++++
+ app/src/main/java/com/filmko/app/PrepQueue.kt | 275 ++++++++++++++++++
+ .../java/com/filmko/app/PrepQueueService.kt   |  91 +++---
+ .../main/java/com/filmko/app/PrepSource.kt    |  44 +++
+ app/src/main/java/com/filmko/app/SystemV2.kt  |  31 +-
+ 7 files changed, 701 insertions(+), 118 deletions(-)
+ create mode 100644 app/src/main/java/com/filmko/app/PrepMatch.kt
+ create mode 100644 app/src/main/java/com/filmko/app/PrepQueue.kt
+ create mode 100644 app/src/main/java/com/filmko/app/PrepSource.kt
+
+diff --git a/app/src/main/java/com/filmko/app/Prep.kt b/app/src/main/java/com/filmko/app/Prep.kt
+index b19205c..4368087 100644
+--- a/app/src/main/java/com/filmko/app/Prep.kt
++++ b/app/src/main/java/com/filmko/app/Prep.kt
+@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
+ import androidx.compose.ui.viewinterop.AndroidView
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.tasks.await
++import kotlinx.coroutines.withTimeoutOrNull
+ import org.json.JSONObject
+ 
+ /**
+@@ -58,7 +59,8 @@ fun PrepPanel() {
+     val scope = rememberCoroutineScope()
+     val ui = remember { Handler(Looper.getMainLooper()) }
+     var logText by remember { mutableStateOf("") }
+-    var site by remember { mutableStateOf("https://cimanow.cc") }
++    // المصدر إعداد محفوظ على الجهاز، مش قيمة في الكود: يتغير من هنا ويمشي على التشغيل اللي بعده
++    var site by remember { mutableStateOf(PrepSource.get(ctx)) }
+     var name by remember { mutableStateOf("") }
+     var series by remember { mutableStateOf(false) }
+     var episode by remember { mutableStateOf("") }
+@@ -66,6 +68,9 @@ fun PrepPanel() {
+     var on by remember { mutableStateOf(PrepMaster.on(ctx)) }
+     var showSettings by remember { mutableStateOf(false) }
+     var links by remember { mutableStateOf<List<String>>(emptyList()) }
++    var cands by remember { mutableStateOf<List<PrepCand>>(emptyList()) }
++    var lastJob by remember { mutableStateOf("") }
++    var foundLinks by remember { mutableStateOf<List<String>>(emptyList()) }
+     val rows = remember { mutableStateOf<List<PrepResult>>(emptyList()) }
+ 
+     fun log(s: String) {
+@@ -132,57 +137,98 @@ fun PrepPanel() {
+         }
+     }
+ 
++    /** تأكيد المرشح: قبل الدوسة دي مفيش أي حاجة بتتحفظ — الحارس بيعرض وبيسأل، مش بيحفظ من نفسه */
++    fun confirm(c: PrepCand, andKick: Boolean) {
++        val jid = lastJob
++        val urls = (foundLinks + listOf(c.url)).filter { it.isNotBlank() }.distinct()
++        links = urls
++        scope.launch {
++            var n = 0
++            for (u in urls.take(5)) {
++                try {
++                    PrepResults.write(jid, name.trim(), if (series) "series" else "movie",
++                        0, (episode.toIntOrNull() ?: 0), 0, u)
++                    n++
++                } catch (_: Throwable) {}
++            }
++            log("تأكيد «" + c.title + "»: " + n + " نتيجة اتكتبت في results")
++            if (jid.isNotBlank()) {
++                PrepQueue.finish(ctx, jid, PrepQueue.DONE, "اتأكد يدوياً — " + n + " نتيجة اتكتبت في results")
++                PrepJournal.writeById(ctx, jid)
++            }
++            cands = emptyList()
++            if (andKick && n > 0) kickPrep(urls)
++        }
++    }
++
+     fun hunt() {
+         if (busy) return
+         if (name.isBlank()) { ctx.toast("اكتب الاسم"); return }
+         busy = true
+         links = emptyList()
+-        val jid = prepJobId()
++        cands = emptyList()
++        foundLinks = emptyList()
++        // المصدر بيتحفظ هنا: أي تغيير في الخانة بيمشي على التشغيل ده وعلى اللي بعده، من غير بناء جديد
++        val src = PrepSource.set(ctx, site)
++        site = src
++        val kind = if (series) "series" else "movie"
++        val ep = episode.toIntOrNull() ?: 0
++        val job = PrepQueue.add(ctx, name, src, kind, 0, ep)
++        val jid = job.id
++        lastJob = jid
+         val got = ArrayList<String>()
+         PrepHunt.onLink = { u -> ui.post { got.add(u) } }
+         scope.launch {
+-            // وظيفة في الطابور: لو الشاشة اتقفلت، الخدمة تكمّل
++            PrepJournal.write(job)
++            var all: List<Found> = emptyList()
++            var cut = false
++            var err = ""
+             try {
+-                Repo.db.collection("prepjobs").document(jid).set(
+-                    mapOf(
+-                        "state" to "searching",
+-                        "panel" to true,
+-                        "name" to name.trim(),
+-                        "site" to site.trim(),
+-                        "kind" to if (series) "series" else "movie",
+-                        "episode" to (episode.toIntOrNull() ?: 0),
+-                        "attempts" to 0L,
+-                        "stage" to "ui",
+-                        "created" to prepNow(),
+-                    )
+-                ).await()
+-            } catch (_: Throwable) {}
+-            try {
+-                val all = PrepHunt.run(web, site.trim(), listOf(name.trim())) { s -> log(s) }
+-                val shown = PrepHunt.pick(all)
+-                val urls = ((if (shown.isNotEmpty()) shown else all).map { it.url } + got)
+-                    .filter { it.isNotBlank() }.distinct()
+-                links = urls
+-                if (urls.isEmpty()) {
+-                    log("مفيش لينك اتلقى — الخدمة هتحاول تاني في الخلفية")
+-                } else {
+-                    var n = 0
+-                    for (u in urls.take(5)) {
+-                        val q = all.firstOrNull { it.url == u }?.q ?: 0
+-                        try {
+-                            PrepResults.write(jid, name.trim(), if (series) "series" else "movie",
+-                                0, (episode.toIntOrNull() ?: 0), q, u)
+-                            n++
+-                        } catch (_: Throwable) {}
+-                    }
+-                    log("النتيجة: $n اتكتبت في results")
+-                    if (n > 0) prepDeleteJob(jid)
++                val r = withTimeoutOrNull(PrepLimits.RUN_MS + 30_000L) {
++                    PrepHunt.run(web, src, listOf(name.trim()), { m -> log(m) }, kind, PrepMatch.yearFromName(name))
+                 }
++                if (r == null) cut = true else all = r
+             } catch (e: Throwable) {
+-                log("وقف: " + (e.message ?: "").take(80))
++                err = e.message ?: e.javaClass.simpleName
++            } finally {
++                PrepHunt.onLink = {}
++                busy = false
++            }
++            if (err.isNotBlank()) {
++                PrepQueue.finish(ctx, jid, PrepQueue.FAILED, "وقف: " + err.take(80))
++                PrepJournal.writeById(ctx, jid)
++                log("وقف: " + err.take(80))
++                return@launch
++            }
++            if (cut) {
++                PrepQueue.finish(ctx, jid, PrepQueue.FAILED, "انتهت المهلة (" + (PrepLimits.RUN_MS / 60000) + " دقايق) من غير نتيجة")
++                PrepJournal.writeById(ctx, jid)
++                log("وقف: انتهت المهلة من غير نتيجة")
++                return@launch
++            }
++            val urls = (all.map { it.url } + got).filter { it.isNotBlank() }.distinct()
++            foundLinks = urls
++            val ranked = PrepHunt.lastCands
++            val pass = PrepMatch.passing(ranked)
++            val blocked = PrepHunt.lastHumanBlocked
++            if (pass.isEmpty()) {
++                val b = ranked.firstOrNull()
++                val why = if (b == null) "مفيش نتايج على المصدر"
++                          else "أقرب حاجة " + (b.score * 100).toInt() + "% — " + b.why
++                log("مفيش نتيجة مطابقة كفاية — " + why)
++                if (blocked) {
++                    PrepQueue.finish(ctx, jid, PrepQueue.NEEDS_SCREEN, "الموقع طلب تحقق بشري — افتح التهيئة والشاشة مفتوحة")
++                } else {
++                    PrepQueue.finish(ctx, jid, PrepQueue.FAILED, "مفيش نتيجة مطابقة: " + why)
++                }
++                PrepJournal.writeById(ctx, jid)
++                return@launch
+             }
+-            PrepHunt.onLink = {}
+-            busy = false
++            cands = pass
++            links = urls
++            PrepQueue.finish(ctx, jid, PrepQueue.FOUND, "لاقى " + pass.size + " مرشح — مستني تأكيدك: " + pass.first().title)
++            PrepJournal.writeById(ctx, jid)
++            log("مستني تأكيدك: " + pass.first().title + " (" + (pass.first().score * 100).toInt() + "%)")
+         }
+     }
+ 
+@@ -227,6 +273,7 @@ fun PrepPanel() {
+             Text("طلب جديد", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
+             OutlinedTextField(value = site, onValueChange = { site = it }, label = { Text("الموقع") },
+                 singleLine = true, modifier = Modifier.fillMaxWidth())
++            Text("المصدر المحفوظ: " + PrepSource.get(ctx) + " — أي تغيير في الخانة بيمشي من التشغيل ده", fontSize = 10.sp, color = C.Muted)
+             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الفيلم أو المسلسل") },
+                 singleLine = true, modifier = Modifier.fillMaxWidth())
+             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+@@ -254,6 +301,27 @@ fun PrepPanel() {
+             if (!on) Text("شغّل المفتاح الأول", fontSize = 11.sp, color = C.Muted)
+         }
+ 
++        // التأكيد: أول ما الحارس يلاقي، بيعرض اللي طابق ويسأل قبل أي حفظ
++        if (cands.isNotEmpty()) {
++            Column(
++                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).padding(12.dp),
++                verticalArrangement = Arrangement.spacedBy(8.dp)
++            ) {
++                Text("أكّد النتيجة الصح", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
++                cands.forEach { c ->
++                    Column(Modifier.fillMaxWidth()) {
++                        Text(c.title, fontSize = 13.sp, color = C.Soft)
++                        Text((c.score * 100).toInt().toString() + "% · " + c.why + (if (c.year > 0) " · " + c.year else ""), fontSize = 11.sp, color = C.Muted)
++                        Text(c.url, fontSize = 10.sp, color = C.Muted)
++                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                            TextButton(onClick = { confirm(c, false) }) { Text("احفظ") }
++                            TextButton(onClick = { confirm(c, true) }) { Text("احفظ وكمّل للدورة") }
++                        }
++                    }
++                }
++            }
++        }
++
+         // اللوحة (v28)
+         Box(Modifier.fillMaxWidth().height(340.dp)) {
+             AndroidView(factory = { web.create() }, modifier = Modifier.fillMaxSize())
+diff --git a/app/src/main/java/com/filmko/app/PrepEngine.kt b/app/src/main/java/com/filmko/app/PrepEngine.kt
+index ffd6be8..14fa2ba 100644
+--- a/app/src/main/java/com/filmko/app/PrepEngine.kt
++++ b/app/src/main/java/com/filmko/app/PrepEngine.kt
+@@ -1112,6 +1112,17 @@ return out.join('\n');})()"""
+     private val ordOf = HashMap<String, Int>()
+     private var watchU = ""
+ 
++    // نتيجة آخر تشغيل: المرشحين اللي طابقوا الاسم، وهل الموقع وقفنا بتحقق بشري
++    @Volatile var lastCands: List<PrepCand> = emptyList()
++        private set
++    @Volatile var lastHumanBlocked: Boolean = false
++        private set
++    private var runStart = 0L
++    private var humanSpent = 0L
++
++    /** المهلة العامة للتشغيل: مفيش تشغيل بيفضل ماشي للأبد */
++    private fun overDeadline(): Boolean = System.currentTimeMillis() - runStart > PrepLimits.RUN_MS
++
+     private suspend fun <T> step(log: (String) -> Unit, name: String, def: T, block: suspend () -> T): T = try {
+         if (wall) def else block()
+     } catch (e: CancellationException) { throw e } catch (t: Throwable) {
+@@ -1134,7 +1145,18 @@ return out.join('\n');})()"""
+     }
+ 
+     /** Full run: root -> site search -> click the matching result -> the site's own gate -> links. */
+-    suspend fun run(web: PrepWeb, siteIn: String, names: List<String>, log: (String) -> Unit): List<Found> {
++    suspend fun run(
++        web: PrepWeb,
++        siteIn: String,
++        names: List<String>,
++        log: (String) -> Unit,
++        wantKind: String = "",
++        wantYear: Int = 0,
++    ): List<Found> {
++        lastCands = emptyList()
++        lastHumanBlocked = false
++        humanSpent = 0L
++        runStart = System.currentTimeMillis()
+         var site = siteIn.trim()
+         if (site.isBlank()) { log("✗ اكتب الموقع الأول"); return emptyList() }
+         if (!site.contains("://")) site = "https://$site"
+@@ -1154,25 +1176,34 @@ return out.join('\n');})()"""
+         var titleUrl = ""
+         var titleHtml = ""
+         loop@ for (name in names) {
++            if (overDeadline()) { log("قربت المهلة — بوقف هنا"); return emptyList() }
+             for (su in searchUrls(site, name, web.html().ifBlank { rootHtml }).take(2)) {
+                 val sh = step(log, "بحث الموقع", "") { web.load(su, 2500, 40000) }
+                 log("بحث '$name' على ${su.take(70)}: ${sh.length} حرف")
+                 if (sh.isBlank()) continue
+                 if (web.js(HUMANJS) == "1") waitHuman(web, log, "صفحة البحث")
+                 val cur = web.url().ifBlank { su }
+-                val cand = anchors(cur, web.html().ifBlank { sh }).firstOrNull { (h, l) -> isMatch(l, h, name) && h.trimEnd('/') != site }
+-                if (cand == null) { log("مفيش نتيجة مطابقة لـ '$name' في هذه الصفحة"); continue }
+-                log("نتيجة الموقع: " + cand.first.take(100))
++                val pairs = anchors(cur, web.html().ifBlank { sh }).filter { it.first.trimEnd('/') != site && it.second.isNotBlank() }
++                val ranked = PrepMatch.rank(pairs, name, wantKind, wantYear)
++                lastCands = ranked
++                val cand = PrepMatch.passing(ranked).firstOrNull()
++                if (cand == null) {
++                    val b = ranked.firstOrNull()
++                    log("مفيش نتيجة مطابقة لـ '$name' في هذه الصفحة" +
++                        (if (b != null) " — أقرب حاجة " + (b.score * 100).toInt() + "% (" + b.why + ")" else ""))
++                    continue
++                }
++                log("نتيجة الموقع: " + (cand.score * 100).toInt() + "% — " + cand.title + " — " + cand.why + " — " + cand.url.take(90))
+                 delay(900)
+                 val nav = web.armNav()
+-                val clicked = web.clickHref(cand.first)
++                val clicked = web.clickHref(cand.url)
+                 var ok = false
+                 if (clicked) { ok = withTimeoutOrNull(15000) { nav.await(); true } ?: false }
+                 if (!ok) {
+                     log("الضغط ما فتحش صفحة — بفتح رابط النتيجة نفسه")
+-                    web.load(cand.first, 2500, 40000)
++                    web.load(cand.url, 2500, 40000)
+                 } else delay(3000)
+-                titleUrl = web.url().ifBlank { cand.first }
++                titleUrl = web.url().ifBlank { cand.url }
+                 titleHtml = web.html()
+                 log("صفحة العنوان: " + titleUrl.take(90) + " — " + titleHtml.length + " حرف")
+                 if (titleHtml.isNotBlank()) break@loop
+@@ -1365,13 +1396,28 @@ return out.join('\n');})()"""
+     }
+ 
+     private suspend fun waitHuman(web: PrepWeb, log: (String) -> Unit, where: String) {
+-        log("تحقق بشري على $where: الصفحة ظاهرة قدامك — حله بنفسك وأنا مستني (لحد 5 دقايق)")
+-        val end = System.currentTimeMillis() + 300_000L
++        val left = PrepLimits.HUMAN_TOTAL_MS - humanSpent
++        if (left <= 0) {
++            lastHumanBlocked = true
++            log("تحقق بشري على $where: ميزانية الانتظار خلصت — بسجّل إن الشاشة مطلوبة وبكمل")
++            return
++        }
++        val budget = minOf(PrepLimits.HUMAN_ONE_MS, left)
++        log("تحقق بشري على $where: الصفحة ظاهرة قدامك — حله بنفسك وأنا مستني (لحد " + (budget / 60000) +
++            " دقيقة، وفاضل من ميزانية التشغيل " + (left / 60000) + ")")
++        val t0 = System.currentTimeMillis()
++        val end = t0 + budget
+         while (System.currentTimeMillis() < end) {
+             delay(2000)
+-            if (web.js(HUMANJS) != "1") { log("اتحل التحقق — كملت"); return }
++            if (web.js(HUMANJS) != "1") {
++                humanSpent += System.currentTimeMillis() - t0
++                log("اتحل التحقق — كملت")
++                return
++            }
+         }
+-        log("انتهت مهلة التحقق — كملت زي ما هي")
++        humanSpent += System.currentTimeMillis() - t0
++        lastHumanBlocked = true
++        log("التحقق ما اتحلش في المهلة — بسجّل إن الشاشة مطلوبة وبكمل باللي في الصفحة")
+     }
+ 
+     private suspend fun drain(web: PrepWeb, log: (String) -> Unit, cands: MutableMap<String, Int>) {
+diff --git a/app/src/main/java/com/filmko/app/PrepMatch.kt b/app/src/main/java/com/filmko/app/PrepMatch.kt
+new file mode 100644
+index 0000000..0fd2994
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepMatch.kt
+@@ -0,0 +1,162 @@
++package com.filmko.app
++
++import java.net.URL
++import java.net.URLDecoder
++
++/**
++ * مطابقة الاسم بالنتيجة: مطابقة معنى، مش احتواء نص.
++ * 1. الاسم بيتطبع: تشكيل، تطويل، «ال» البادئة، ة/ه، ى/ي، أ/إ/آ/ا، والأرقام العربية-الهندية بتتحول ASCII.
++ * 2. المقارنة بكلمات العنوان الحقيقي للنتيجة (والـ slug كسند)، مش باحتواء النص.
++ * 3. لو الاسم المطلوب فيه سنة أو نوع (فيلم/مسلسل)، النتيجة اللي تطابقهم بتاخد نقط زيادة واللي تخالفهم بتخصم.
++ * 4. كلمة واحدة ناقصة من الاسم = النتيجة ما بتعديش الحد، عشان ميجيش لينك غلط.
++ */
++data class PrepCand(
++    val label: String,
++    val url: String,
++    val title: String,
++    val year: Int,
++    val kind: String,
++    val score: Double,
++    val why: String,
++)
++
++object PrepMatch {
++    /** الحد اللي تحته بنقول «مفيش نتيجة مطابقة» بدل ما نعرض حاجة مش متأكدين منها */
++    const val THRESHOLD = 0.62
++
++    private val DIACRITICS = Regex("[\u064B-\u065F\u0670\u06D6-\u06ED]")
++    private val SPACES = Regex("\\s+")
++    private val YEARRX = Regex("(?:19|20)\\d{2}")
++    private val SERIESRX = Regex("مسلسل|series|season|موسم|حلقه|episode")
++    private val MOVIERX = Regex("فيلم|فلم|movie|film")
++
++    /** كلمات مش بتفرّق نتيجة عن نتيجة: بتتشال من المقارنة وبتتشال من العنوان المعروض */
++    private val NOISE = setOf(
++        "مشاهده", "فيلم", "فلم", "مسلسل", "اون", "لاين", "online", "watch", "movie", "film",
++        "series", "full", "كامل", "كامله", "الحلقه", "حلقه", "الموسم", "موسم", "episode", "ep",
++        "season", "تحميل", "download", "direct", "جوده", "quality", "مترجم", "مدبلج", "sub",
++        "dub", "عربي", "arabic", "the", "and", "of", "hd", "fhd", "web", "dl",
++    )
++
++    fun norm(s: String): String {
++        val noDia = DIACRITICS.replace(s, "").replace("\u0640", "")
++        val sb = StringBuilder(noDia.length)
++        for (ch in noDia) {
++            var c = ch
++            c = when (c) {
++                'أ', 'إ', 'آ', 'ٱ' -> 'ا'
++                'ة' -> 'ه'
++                'ى' -> 'ي'
++                'ؤ' -> 'و'
++                'ئ' -> 'ي'
++                'ک' -> 'ك'
++                'ی' -> 'ي'
++                in '٠'..'٩' -> '0' + (c - '٠')
++                in '۰'..'۹' -> '0' + (c - '۰')
++                else -> c
++            }
++            sb.append(if (c.isLetterOrDigit()) c.lowercaseChar() else ' ')
++        }
++        return SPACES.replace(sb.toString(), " ").trim()
++    }
++
++    /** كلمات الاسم من غير «ال» البادئة ومن غير كلمات الضجيج */
++    fun tokens(s: String): List<String> {
++        val out = ArrayList<String>()
++        for (w in norm(s).split(' ')) {
++            if (w.isBlank()) continue
++            var t = w
++            if (t.length > 3 && t.startsWith("ال")) t = t.substring(2)
++            if (t.isBlank() || t in NOISE) continue
++            out.add(t)
++        }
++        return out
++    }
++
++    fun yearOf(s: String): Int = YEARRX.find(norm(s))?.value?.toIntOrNull() ?: 0
++
++    fun kindOf(s: String): String {
++        val t = norm(s)
++        return when {
++            SERIESRX.containsMatchIn(t) -> "series"
++            MOVIERX.containsMatchIn(t) -> "movie"
++            else -> ""
++        }
++    }
++
++    /** عنوان معروض نضيف: من غير كلمات الضجيج، وباقي النص زي ما هو */
++    fun cleanTitle(label: String): String {
++        val keep = ArrayList<String>()
++        for (w in label.replace(SPACES, " ").trim().split(' ')) {
++            val t = norm(w)
++            if (t.isBlank()) continue
++            val bare = if (t.length > 3 && t.startsWith("ال")) t.substring(2) else t
++            if (bare in NOISE) continue
++            keep.add(w)
++        }
++        val out = keep.joinToString(" ").trim()
++        return if (out.isBlank()) label.trim() else out
++    }
++
++    fun score(
++        label: String,
++        url: String,
++        query: String,
++        wantKind: String = "",
++        wantYear: Int = 0,
++    ): PrepCand {
++        val slug = try { URLDecoder.decode(URL(url).path ?: "", "UTF-8") } catch (_: Throwable) { url }
++        val have = LinkedHashSet<String>()
++        have.addAll(tokens(label))
++        have.addAll(tokens(slug.replace('-', ' ').replace('_', ' ').replace('/', ' ').replace('.', ' ')))
++        val want = tokens(query).toSet()
++        val candYear = yearOf(label + " " + slug)
++        val candKind = kindOf(label + " " + slug)
++        val title = cleanTitle(label)
++
++        if (want.isEmpty() || have.isEmpty()) {
++            return PrepCand(label, url, title, candYear, candKind, 0.0, "مفيش كلمات للمقارنة")
++        }
++
++        val missing = want.filter { it !in have }
++        val cover = (want.size - missing.size).toDouble() / want.size
++        val extra = have.filter { it !in want }.size.toDouble() / have.size.coerceAtLeast(1)
++        var s = 0.6 * cover + 0.4 * (1.0 - extra)
++        val why = StringBuilder()
++        why.append("تغطية ${(cover * 100).toInt()}%")
++        if (missing.isNotEmpty()) why.append(" · ناقص: " + missing.joinToString(" "))
++
++        if (wantYear > 0 && candYear > 0) {
++            if (candYear == wantYear) { s += 0.12; why.append(" · سنة $candYear ✔") }
++            else { s -= 0.25; why.append(" · سنة $candYear ✗ (المطلوب $wantYear)") }
++        }
++        if (wantKind.isNotBlank() && candKind.isNotBlank()) {
++            if (wantKind == candKind) { s += 0.08; why.append(" · " + if (candKind == "series") "مسلسل ✔" else "فيلم ✔") }
++            else { s -= 0.20; why.append(" · " + if (candKind == "series") "مسلسل ✗" else "فيلم ✗") }
++        }
++        // كلمة ناقصة من الاسم = ما تعديش الحد أبداً، مهما كان الباقي حلو
++        if (missing.isNotEmpty()) s = minOf(s, THRESHOLD - 0.01)
++        return PrepCand(label, url, title, candYear, candKind, s.coerceIn(0.0, 1.0), why.toString())
++    }
++
++    /** كل المرشحين مرتّبين بالأعلى، واللي فوق الحد بس هو اللي بيتعرض للتأكيد */
++    fun rank(
++        pairs: List<Pair<String, String>>,
++        query: String,
++        wantKind: String = "",
++        wantYear: Int = 0,
++        limit: Int = 6,
++    ): List<PrepCand> {
++        val out = ArrayList<PrepCand>()
++        val seen = HashSet<String>()
++        for ((url, label) in pairs) {
++            if (url.isBlank() || !seen.add(url)) continue
++            out.add(score(label, url, query, wantKind, wantYear))
++        }
++        return out.sortedByDescending { it.score }.take(limit)
++    }
++
++    fun passing(cands: List<PrepCand>): List<PrepCand> = cands.filter { it.score >= THRESHOLD }
++
++    fun yearFromName(name: String): Int = yearOf(name)
++}
+diff --git a/app/src/main/java/com/filmko/app/PrepQueue.kt b/app/src/main/java/com/filmko/app/PrepQueue.kt
+new file mode 100644
+index 0000000..dec44cc
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepQueue.kt
+@@ -0,0 +1,275 @@
++package com.filmko.app
++
++import android.content.Context
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.tasks.await
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * حدود التهيئة: كل تشغيل له سقف زمني، وكل انتظار للتحقق البشري له سقف، والمجموع له سقف.
++ * مفيش حالة «بيدور» بتفضل للأبد: كل تشغيل بينتهي بحالة نهائية.
++ */
++object PrepLimits {
++    /** سقف التشغيل الواحد كله */
++    const val RUN_MS = 6 * 60_000L
++    /** سقف الانتظار الواحد قدام تحقق بشري */
++    const val HUMAN_ONE_MS = 120_000L
++    /** سقف مجموع انتظارات التحقق البشري في التشغيل الواحد */
++    const val HUMAN_TOTAL_MS = 3 * 60_000L
++    /** محاولات الخلفية قبل ما الوظيفة تنتهي بحالة نهائية */
++    const val MAX_ATTEMPTS = 4
++    /** حجز الوظيفة لخدمة واحدة: لو الخدمة ماتت وهي حاجزة، الحجز يسقط بعد المدة دي */
++    const val CLAIM_TTL_MS = 15 * 60_000L
++    /** عدد الوظائف المنتهية اللي بتتحفظ في السجل المحلي */
++    const val KEEP_FINISHED = 40
++}
++
++/**
++ * وظيفة تهيئة محفوظة على الجهاز.
++ * الحالة النهائية: done / failed / needs_screen / found (لاقى ومستني تأكيدك). مفيش وظيفة بتفضل searching
++ * بعد ما التشغيل يرجع.
++ */
++data class PrepJob(
++    val id: String = "",
++    val name: String = "",
++    val site: String = "",
++    val kind: String = "movie",
++    val season: Int = 0,
++    val episode: Int = 0,
++    val state: String = PrepQueue.SEARCHING,
++    val stage: String = "",
++    val attempts: Int = 0,
++    val nextTryAt: Long = 0L,
++    val created: Long = 0L,
++    val updated: Long = 0L,
++    val claim: String = "",
++    val claimAt: Long = 0L,
++    val log: List<String> = emptyList(),
++) {
++    val terminal: Boolean get() = PrepQueue.isTerminal(state)
++
++    fun json(): JSONObject = JSONObject().apply {
++        put("id", id)
++        put("name", name)
++        put("site", site)
++        put("kind", kind)
++        put("season", season)
++        put("episode", episode)
++        put("state", state)
++        put("stage", stage)
++        put("attempts", attempts)
++        put("nextTryAt", nextTryAt)
++        put("created", created)
++        put("updated", updated)
++        put("claim", claim)
++        put("claimAt", claimAt)
++        put("log", JSONArray(log))
++    }
++
++    companion object {
++        fun of(o: JSONObject): PrepJob {
++            val arr = o.optJSONArray("log") ?: JSONArray()
++            val lg = ArrayList<String>(arr.length())
++            for (i in 0 until arr.length()) lg.add(arr.optString(i))
++            return PrepJob(
++                id = o.optString("id"),
++                name = o.optString("name"),
++                site = o.optString("site"),
++                kind = o.optString("kind").ifBlank { "movie" },
++                season = o.optInt("season", 0),
++                episode = o.optInt("episode", 0),
++                state = o.optString("state").ifBlank { PrepQueue.SEARCHING },
++                stage = o.optString("stage"),
++                attempts = o.optInt("attempts", 0),
++                nextTryAt = o.optLong("nextTryAt", 0L),
++                created = o.optLong("created", 0L),
++                updated = o.optLong("updated", 0L),
++                claim = o.optString("claim"),
++                claimAt = o.optLong("claimAt", 0L),
++                log = lg,
++            )
++        }
++    }
++}
++
++/**
++ * طابور التهيئة المحلي — هو الحقيقة.
++ * محفوظ على الجهاز نفسه (SharedPreferences + commit)، فبيفضل بعد قتل التطبيق وبعد إعادة تشغيل الموبايل.
++ * الخدمات بتقرا من هنا بس. Firestore بقى دفتر كتابة (journal) للعرض من بره: لو اختلف مع المحلي،
++ * المحلي هو اللي بيمشي، ومفيش أي قراءة من Firestore في هذا المسار — عشان الحارس يشتغل والفايرستور واقف.
++ */
++object PrepQueue {
++    const val SEARCHING = "searching"
++    const val FOUND = "found"
++    const val DONE = "done"
++    const val FAILED = "failed"
++    const val NEEDS_SCREEN = "needs_screen"
++
++    private const val P = "prep_q"
++    private const val K = "jobs"
++
++    /** بيتحرك مع كل كتابة: الواجهة بتعيد القراءة من المحلي بدل ما تسمع Firestore */
++    val ver = MutableStateFlow(0L)
++
++    fun isTerminal(s: String): Boolean = s == DONE || s == FAILED || s == NEEDS_SCREEN || s == FOUND
++
++    private fun sp(ctx: Context) =
++        ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
++
++    private fun stamp(t: String): String =
++        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + t
++
++    @Synchronized
++    fun all(ctx: Context): List<PrepJob> {
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null } ?: return emptyList()
++        val arr = try { JSONArray(raw) } catch (_: Throwable) { return emptyList() }
++        val out = ArrayList<PrepJob>(arr.length())
++        for (i in 0 until arr.length()) {
++            val o = arr.optJSONObject(i) ?: continue
++            out.add(PrepJob.of(o))
++        }
++        return out.sortedByDescending { it.created }
++    }
++
++    /** commit مش apply: الوظيفة لازم تكون على القرص قبل ما الشغل يبدأ، وإلا ضاعت لو التطبيق اتقتل */
++    @Synchronized
++    private fun save(ctx: Context, jobs: List<PrepJob>) {
++        val arr = JSONArray()
++        var finished = 0
++        for (j in jobs.sortedByDescending { it.created }) {
++            if (j.terminal) {
++                finished++
++                if (finished > PrepLimits.KEEP_FINISHED) continue
++            }
++            arr.put(j.json())
++        }
++        try { sp(ctx).edit().putString(K, arr.toString()).commit() } catch (_: Throwable) {}
++        ver.value = ver.value + 1
++    }
++
++    @Synchronized
++    fun put(ctx: Context, job: PrepJob) {
++        val jobs = all(ctx).toMutableList()
++        val i = jobs.indexOfFirst { it.id == job.id }
++        if (i >= 0) jobs[i] = job else jobs.add(job)
++        save(ctx, jobs)
++    }
++
++    @Synchronized
++    fun update(ctx: Context, id: String, block: (PrepJob) -> PrepJob): PrepJob? {
++        val jobs = all(ctx).toMutableList()
++        val i = jobs.indexOfFirst { it.id == id }
++        if (i < 0) return null
++        val n = block(jobs[i]).copy(updated = System.currentTimeMillis())
++        jobs[i] = n
++        save(ctx, jobs)
++        return n
++    }
++
++    /** وظيفة جديدة من الواجهة. بترجع وهي محفوظة على القرص. */
++    fun add(ctx: Context, name: String, site: String, kind: String, season: Int, episode: Int): PrepJob {
++        val now = System.currentTimeMillis()
++        val j = PrepJob(
++            id = prepJobId(),
++            name = name.trim(),
++            site = site.trim(),
++            kind = kind,
++            season = season,
++            episode = episode,
++            state = SEARCHING,
++            stage = "ui",
++            attempts = 0,
++            nextTryAt = 0L,
++            created = now,
++            updated = now,
++            log = listOf(stamp("دخل الطابور المحلي على $site")),
++        )
++        put(ctx, j)
++        return j
++    }
++
++    fun line(ctx: Context, id: String, text: String) {
++        update(ctx, id) { it.copy(log = (it.log + stamp(text)).takeLast(30)) }
++    }
++
++    /** الحالة النهائية: مفيش رجوع لـ searching بعدها */
++    fun finish(ctx: Context, id: String, state: String, text: String): PrepJob? = update(ctx, id) {
++        it.copy(
++            state = state,
++            stage = state,
++            claim = "",
++            claimAt = 0L,
++            log = (it.log + stamp(text)).takeLast(30),
++        )
++    }
++
++    /** الوظيفة اللي عليها الدور. الحجز بيمنع خدمتين من شغل نفس الوظيفة في نفس الوقت. */
++    fun claimNext(ctx: Context, owner: String): PrepJob? {
++        val now = System.currentTimeMillis()
++        val jobs = all(ctx).toMutableList()
++        val i = jobs.indexOfFirst {
++            it.state == SEARCHING && it.attempts < PrepLimits.MAX_ATTEMPTS &&
++                it.nextTryAt <= now && (it.claim.isBlank() || now - it.claimAt > PrepLimits.CLAIM_TTL_MS)
++        }
++        if (i < 0) return null
++        val j = jobs[i].copy(claim = owner, claimAt = now, updated = now)
++        jobs[i] = j
++        save(ctx, jobs)
++        return j
++    }
++
++    /** محاولة فاشلة: تزيد العدّاد وتأجّل، ولو خلصت المحاولات بتبقى حالة نهائية بدل ما تفضل معلّقة */
++    fun bump(ctx: Context, id: String, waitMs: Long, text: String): PrepJob? = update(ctx, id) { j ->
++        val a = j.attempts + 1
++        j.copy(
++            attempts = a,
++            nextTryAt = System.currentTimeMillis() + waitMs,
++            stage = if (a >= PrepLimits.MAX_ATTEMPTS) NEEDS_SCREEN else "retry",
++            claim = "",
++            claimAt = 0L,
++            log = (j.log + stamp(text)).takeLast(30),
++        )
++    }
++
++    fun release(ctx: Context, id: String) {
++        update(ctx, id) { it.copy(claim = "", claimAt = 0L) }
++    }
++
++    fun remove(ctx: Context, id: String) {
++        val jobs = all(ctx).filterNot { it.id == id }
++        save(ctx, jobs)
++    }
++
++    fun pendingCount(ctx: Context): Int = all(ctx).count { !it.terminal }
++}
++
++/**
++ * دفتر Firestore: كتابة بس، وبتفشل في صمت.
++ * مفيش أي قراءة هنا — القراءة هي اللي كانت بتعلّق الحارس لما الحصة تخلص.
++ */
++object PrepJournal {
++    suspend fun write(job: PrepJob) {
++        try {
++            val m = HashMap<String, Any?>()
++            m["state"] = job.state
++            m["name"] = job.name
++            m["site"] = job.site
++            m["kind"] = job.kind
++            m["season"] = job.season
++            m["episode"] = job.episode
++            m["attempts"] = job.attempts.toLong()
++            m["stage"] = job.stage
++            m["created"] = job.created
++            m["nextTryAt"] = job.nextTryAt
++            m["log"] = job.log.takeLast(20)
++            m["local"] = true
++            Repo.db.collection("prepjobs").document(job.id).set(m).await()
++        } catch (_: Throwable) {}
++    }
++
++    suspend fun writeById(ctx: Context, id: String) {
++        val j = PrepQueue.all(ctx).firstOrNull { it.id == id } ?: return
++        write(j)
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/PrepQueueService.kt b/app/src/main/java/com/filmko/app/PrepQueueService.kt
+index b12af2e..b303e3a 100644
+--- a/app/src/main/java/com/filmko/app/PrepQueueService.kt
++++ b/app/src/main/java/com/filmko/app/PrepQueueService.kt
+@@ -29,7 +29,7 @@ import java.util.Locale
+ 
+ /**
+  * طابور التهيئة في الخلفية.
+- * بياخد الوظائف من prepjobs (state=searching) اللي الواجهة كتبتها، بيجرّبها بمتصفح غير مربوط بنافذة،
++ * بياخد الوظائف من الطابور المحلي (PrepQueue) اللي الواجهة كتبته، بيجرّبها بمتصفح غير مربوط بنافذة،
+  * ولو طلّع لينك بيكتب النتيجة في results الأول وبعدين بيمسح الوظيفة.
+  * لو مقدرش (المتصفح المخفي مش بيوصل للزرار)، بيعلّم الوظيفة needs_screen وبينبّه إن الشاشة مطلوبة.
+  * بيقف لما المفتاح يتقفل.
+@@ -105,60 +105,49 @@ class PrepQueueService : Service() {
+     private suspend fun tick() {
+         if (busy) return
+         if (!PrepSwitch.on(this)) return
+-        val now = prepNow()
+-        val jobs = try {
+-            // prepjobs مقفول على غير الأدمن: نتأكد من الجلسة الأول، ولو مفيش نقول السبب بدل ما نبلعه
+-            if (!AdminSession.ensure()) { android.util.Log.w("prep", "مفيش جلسة إدارة — قراءة prepjobs اتأجلت"); return }
+-            Repo.db.collection("prepjobs").whereEqualTo("state", "searching").limit(6).get().await().documents
+-        } catch (_: Throwable) { emptyList() }
+-        if (jobs.isEmpty()) { push("مفيش طلبات — مستنية"); return }
++        // الطابور المحلي بس: مفيش قراءة من Firestore هنا، فالحارس بيكمل والحصة خالصة
++        val job = PrepQueue.claimNext(this, owner = "queue") ?: run { push("مفيش طلبات — مستنية"); return }
+         busy = true
+         try {
+-            for (d in jobs) {
+-                if (!PrepSwitch.on(this)) break
+-                val attempts = (d.getLong("attempts") ?: 0L).toInt()
+-                val next = d.getLong("nextTryAt") ?: 0L
+-                if (attempts >= 4) continue
+-                if (next > now) continue
+-                val name = (d.getString("name") ?: d.getString("title") ?: "").trim()
+-                val site = (d.getString("site") ?: "").trim().ifBlank { "https://cimanow.cc" }
+-                if (name.isBlank()) continue
+-                val kind = (d.getString("kind") ?: "movie").trim()
+-                val episode = (d.getLong("episode") ?: 0L).toInt()
+-                val season = (d.getLong("season") ?: 0L).toInt()
+-                push("بتحاول: $name")
+-                val found = attempt(site, name)
+-                if (found.isEmpty()) {
+-                    try {
+-                        d.reference.update(
+-                            mapOf(
+-                                "attempts" to attempts + 1,
+-                                "lastTryAt" to prepNow(),
+-                                "nextTryAt" to prepNow() + (attempts + 1) * 180_000L,
+-                                "stage" to "needs_screen",
+-                                "log" to "${stamp()} الخلفية جرّبت «$name» ومطلّعتش لينك — افتح التهيئة والشاشة مفتوحة",
+-                            )
+-                        ).await()
+-                    } catch (_: Throwable) {}
+-                    notifyNeedsScreen(name)
+-                    continue
+-                }
+-                // النتيجة الأول، والحذف بعدها
+-                var wrote = 0
+-                for (f in found.take(5)) {
+-                    try {
+-                        PrepResults.write(d.id, name, kind, season, episode, f.q, f.url)
+-                        wrote++
+-                    } catch (_: Throwable) {}
+-                }
+-                if (wrote > 0) {
+-                    try { d.reference.update(mapOf("stage" to "done", "state" to "done", "log" to "${stamp()} $wrote نتيجة اتكتبت في results")).await() } catch (_: Throwable) {}
+-                    prepDeleteJob(d.id)
+-                    push("خلصت «$name» — $wrote نتيجة")
+-                    notifyDone(name, wrote)
++            PrepQueue.line(this, job.id, "الخلفية بدأت المحاولة " + (job.attempts + 1))
++            push("بتحاول: " + job.name)
++            val site = job.site.ifBlank { PrepSource.get(this) }
++            val found = attempt(site, job.name)
++            if (found.isEmpty()) {
++                val a = job.attempts + 1
++                if (a >= PrepLimits.MAX_ATTEMPTS) {
++                    PrepQueue.finish(this, job.id, PrepQueue.FAILED,
++                        "الخلفية جرّبت " + PrepLimits.MAX_ATTEMPTS + " مرات ومطلّعتش لينك — وقفت")
++                    notifyNeedsScreen(job.name)
++                } else {
++                    val wait = a * 180_000L
++                    PrepQueue.bump(this, job.id, wait, "مطلّعتش لينك — محاولة " + (a + 1) + " بعد " + (wait / 60000) + " دقيقة")
++                    notifyNeedsScreen(job.name)
+                 }
++                PrepJournal.writeById(this, job.id)
++                return
++            }
++            // النتيجة الأول، والحالة النهائية بعدها
++            var wrote = 0
++            for (f in found.take(5)) {
++                try {
++                    PrepResults.write(job.id, job.name, job.kind, job.season, job.episode, f.q, f.url)
++                    wrote++
++                } catch (_: Throwable) {}
+             }
+-        } finally { busy = false }
++            if (wrote > 0) {
++                PrepQueue.finish(this, job.id, PrepQueue.DONE, wrote.toString() + " نتيجة اتكتبت في results")
++                PrepJournal.writeById(this, job.id)
++                push("خلصت «" + job.name + "» — " + wrote + " نتيجة")
++                notifyDone(job.name, wrote)
++            } else {
++                PrepQueue.bump(this, job.id, 120_000L, "لقى لينكات بس مفيش واحدة اتكتبت في results")
++                PrepJournal.writeById(this, job.id)
++            }
++        } finally {
++            busy = false
++            PrepQueue.release(this, job.id)
++        }
+     }
+ 
+     /** محاولة بمتصفح غير مربوط بنافذة، بمقاس شاشة، من غير أي Activity */
+diff --git a/app/src/main/java/com/filmko/app/PrepSource.kt b/app/src/main/java/com/filmko/app/PrepSource.kt
+new file mode 100644
+index 0000000..069a09c
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepSource.kt
+@@ -0,0 +1,44 @@
++package com.filmko.app
++
++import android.content.Context
++
++/**
++ * مصدر حارس الاسم: إعداد، مش كود.
++ * بيتغير من لوحة التهيئة، وبيتقرأ في أول كل تشغيل — يعني تغيير المصدر بيمشي على التشغيل اللي بعده
++ * على طول، من غير أي بناء جديد للتطبيق.
++ */
++object PrepSource {
++    private const val P = "prep"
++    private const val K = "site"
++
++    /** القيمة الحالية اللي الحارس شغال عليها */
++    const val DEFAULT = "https://cimanow.cc"
++
++    fun normalize(raw: String): String {
++        var s = raw.trim()
++        if (s.isEmpty()) return DEFAULT
++        if (!s.contains("://")) s = "https://$s"
++        s = s.trimEnd('/')
++        return if (s.length <= "https://".length) DEFAULT else s
++    }
++
++    fun get(ctx: Context): String {
++        val raw = try {
++            ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE).getString(K, null)
++        } catch (_: Throwable) { null }
++        return normalize(raw ?: DEFAULT)
++    }
++
++    fun set(ctx: Context, raw: String): String {
++        val v = normalize(raw)
++        try {
++            ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
++                .edit().putString(K, v).commit()
++        } catch (_: Throwable) {}
++        return v
++    }
++
++    fun hostOf(site: String): String = try {
++        java.net.URL(normalize(site)).host.substringAfter("www.")
++    } catch (_: Throwable) { "" }
++}
+diff --git a/app/src/main/java/com/filmko/app/SystemV2.kt b/app/src/main/java/com/filmko/app/SystemV2.kt
+index f3d77e4..741b37e 100644
+--- a/app/src/main/java/com/filmko/app/SystemV2.kt
++++ b/app/src/main/java/com/filmko/app/SystemV2.kt
+@@ -334,28 +334,27 @@ fun LogTab() {
+     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+         Text("السجل", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+         // ---- لايف: كل خطوة في التهيئة (بحث، كابتشا، لينكات) وخط الأنابيب (طابور، تنزيل، تشفير، رفع، نشر) من غير تحديث يدوي ----
+-        var pjs by remember { mutableStateOf<List<Map<String, Any?>>>(emptyList()) }
+-        androidx.compose.runtime.DisposableEffect(Unit) {
+-            val reg = try {
+-                Repo.db.collection("prepjobs").addSnapshotListener { qs, _ ->
+-                    if (qs != null) pjs = qs.documents.map { (it.data ?: emptyMap()) + ("id" to it.id) }
+-                        .sortedByDescending { (it["created"] as? Number)?.toLong() ?: 0L }.take(8)
+-                }
+-            } catch (_: Throwable) { null }
+-            onDispose { try { reg?.remove() } catch (_: Throwable) {} }
+-        }
++        // الطابور المحلي هو الحقيقة: مفيش مستمع Firestore هنا، فمفيش وظيفة منتهية بترجع «بيدور» تاني
++        val lctx = LocalContext.current
++        val qver by PrepQueue.ver.collectAsState()
++        val pjs = remember(qver) { PrepQueue.all(lctx).take(8) }
+         fun hhmm(iso: String): String = try {
+             val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US); f.timeZone = java.util.TimeZone.getTimeZone("UTC")
+             java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(f.parse(iso)!!)
+         } catch (_: Throwable) { "" }
+         if (pjs.isNotEmpty()) {
+-            Text("التهيئة (لحظي)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
++            Text("التهيئة (من الطابور المحلي)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
+             pjs.forEach { j ->
+-                val st = (j["state"] as? String).orEmpty()
+-                val stAr = when (st) { "searching" -> "بيدور"; "found" -> "لاقى لينكات"; "confirm" -> "لاقى لينكات"; "queued", "approved" -> "دخل المهام"; "failed" -> "وقف"; else -> st }
+-                val n = (j["links"] as? List<*>)?.size ?: 0
+-                Text((j["name"] as? String).orEmpty() + ": " + stAr + (if (n > 0) " ($n لينك)" else ""), fontSize = 12.sp, color = if (st == "failed") C.Red else C.Soft, fontWeight = FontWeight.SemiBold)
+-                ((j["log"] as? List<*>).orEmpty()).takeLast(6).forEach { l -> Text("   " + l.toString(), fontSize = 11.sp, color = C.Muted) }
++                val stAr = when (j.state) {
++                    PrepQueue.SEARCHING -> "بيدور"
++                    PrepQueue.FOUND -> "لاقى — مستني تأكيدك"
++                    PrepQueue.NEEDS_SCREEN -> "محتاجة الشاشة"
++                    PrepQueue.FAILED -> "وقف"
++                    PrepQueue.DONE -> "تم"
++                    else -> j.state
++                }
++                Text(j.name + ": " + stAr, fontSize = 12.sp, color = if (j.state == PrepQueue.FAILED) C.Red else C.Soft, fontWeight = FontWeight.SemiBold)
++                j.log.takeLast(6).forEach { l -> Text("   " + l, fontSize = 11.sp, color = C.Muted) }
+             }
+         }
+         val allSt = pst.values.sortedByDescending { (it["at"] as? String).orEmpty() }.take(40)
+-- 
+2.34.1
+
+
+From 8d7e2804a12b3c44288175ec34c52b8bdd46bed1 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.app>
+Date: Mon, 7 Dec 2026 09:42:28 +0200
+Subject: [PATCH 2/5] prep guard: local results log, device-mode worker on the
+ local queue, no Firestore reads left
+
+---
+ .../main/java/com/filmko/app/DeviceMode.kt    | 96 +++++++++++--------
+ app/src/main/java/com/filmko/app/Prep.kt      | 17 ++--
+ app/src/main/java/com/filmko/app/PrepQueue.kt | 33 ++++++-
+ .../main/java/com/filmko/app/PrepResults.kt   | 34 ++++---
+ .../java/com/filmko/app/PrepResultsLocal.kt   | 71 ++++++++++++++
+ 5 files changed, 189 insertions(+), 62 deletions(-)
+ create mode 100644 app/src/main/java/com/filmko/app/PrepResultsLocal.kt
+
+diff --git a/app/src/main/java/com/filmko/app/DeviceMode.kt b/app/src/main/java/com/filmko/app/DeviceMode.kt
+index a5f5a18..4131f01 100644
+--- a/app/src/main/java/com/filmko/app/DeviceMode.kt
++++ b/app/src/main/java/com/filmko/app/DeviceMode.kt
+@@ -36,6 +36,7 @@ import kotlin.coroutines.suspendCoroutine
+ 
+ /**
+  * وضع الجهاز المخصص: الجهاز يفضل شغال وياخد مهام التهيئة اللي محتاجة متصفح.
++ * بياخد وظايفه من الطابور المحلي (PrepQueue) — مفيش قراءة من Firestore في المسار ده —
+  * بيفتح صفحة الموقع في WebView حقيقي (محرك كروم اللي على الموبايل، نفس آي بي الجهاز)،
+  * بيسيب تحدي الحماية يعدي طبيعي بالـJS، وبعدين يدّي HTML النهائي لنفس محللات DeviceHunt.
+  * ممنوع أي تخطي: كابتشا أو تحدي بشري = يتسجل ونقف على المهمة دي.
+@@ -254,54 +255,67 @@ class DeviceModeService : Service() {
+ 
+     private suspend fun tick() {
+         if (!busy.compareAndSet(false, true)) return
++        var held = ""
+         try {
+-            if (!AdminSession.ensure()) { android.util.Log.w("devmode", "مفيش جلسة إدارة — قراءة prepjobs اتأجلت"); return }
+-            val qs = Repo.db.collection("prepjobs").whereEqualTo("state", "searching").get().await()
+-            for (d in qs.documents) {
+-                val site = (d.getString("needsBrowser") ?: "").trim()
+-                if (site.isBlank()) continue
+-                val names = listOfNotNull(d.getString("name"), d.getString("title"), d.getString("otitle"), d.getString("atitle"))
+-                    .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+-                if (names.isEmpty()) continue
+-                val log = TimedLog()
+-                DeviceHunt.renderer = { url: String ->
+-                    val r = WebRender.render(this@DeviceModeService, url)
+-                    when {
+-                        r.captcha -> { log.add("كابتشا على $url — محتاج تدخل، وقفت"); askUser(url); null }
+-                        r.challenged -> { log.add("تحدي حماية على $url — لسه واقف"); askUser(url); null }
+-                        else -> r.html
+-                    }
+-                }
+-                val found = try {
+-                    withTimeoutOrNull(180_000) {
+-                        DeviceHunt.hunt(names, d.getString("kind") ?: "", listOf(site to ""), log)
+-                    }
+-                } finally {
+-                    DeviceHunt.renderer = null
++            // الطابور المحلي بس: مفيش قراءة من Firestore هنا. وضع الجهاز بيكمّل اللي المتصفح المخفي فشل فيه
++            val job = PrepQueue.claimNext(this, owner = "device", escalateOnly = true) ?: return
++            held = job.id
++            val site = job.site.ifBlank { PrepSource.get(this) }
++            val names = listOf(job.name).map { it.trim() }.filter { it.isNotBlank() }.distinct()
++            if (names.isEmpty()) {
++                PrepQueue.finish(this, job.id, PrepQueue.FAILED, "الوظيفة من غير اسم — وقفت")
++                PrepJournal.writeById(this, job.id)
++                return
++            }
++            val tlog = TimedLog()
++            DeviceHunt.renderer = { url: String ->
++                val r = WebRender.render(this@DeviceModeService, url)
++                when {
++                    r.captcha -> { tlog.add("كابتشا على $url — محتاج تدخل، وقفت"); askUser(url); null }
++                    r.challenged -> { tlog.add("تحدي حماية على $url — لسه واقف"); askUser(url); null }
++                    else -> r.html
+                 }
+-                if (found.isNullOrEmpty()) {
+-                    try { d.reference.update(mapOf("log" to log.takeLast(20))).await() } catch (_: Throwable) {}
+-                    continue
++            }
++            val found = try {
++                withTimeoutOrNull(180_000) {
++                    DeviceHunt.hunt(names, job.kind, listOf(site to ""), tlog)
+                 }
+-                val verified = try { DeviceHunt.verifyOnDevice(found, log) } catch (_: Throwable) { emptyList() }
+-                if (verified.isEmpty()) {
+-                    try {
+-                        d.reference.update(mapOf("log" to (log.takeLast(19) + tlStamp("لاقى ${found.size} لينك بس ولا واحد رد من الجهاز")))).await()
+-                    } catch (_: Throwable) {}
+-                    continue
++            } finally {
++                DeviceHunt.renderer = null
++            }
++            PrepQueue.update(this, job.id) { it.copy(log = (it.log + tlog.takeLast(20)).takeLast(30)) }
++            if (found.isNullOrEmpty()) {
++                val a = job.attempts + 1
++                if (a >= PrepLimits.MAX_ATTEMPTS * 2) {
++                    PrepQueue.finish(this, job.id, PrepQueue.FAILED, "وضع الجهاز جرّب ومطلّعش لينك — وقفت")
++                } else {
++                    PrepQueue.bump(this, job.id, 300_000L, "وضع الجهاز مطلّعش لينك")
+                 }
++                PrepJournal.writeById(this, job.id)
++                return
++            }
++            val verified = try { DeviceHunt.verifyOnDevice(found, tlog) } catch (_: Throwable) { emptyList() }
++            if (verified.isEmpty()) {
++                PrepQueue.bump(this, job.id, 300_000L, "لاقى ${found.size} لينك بس ولا واحد رد من الجهاز")
++                PrepJournal.writeById(this, job.id)
++                return
++            }
++            var wrote = 0
++            for (v in verified.take(20)) {
+                 try {
+-                    d.reference.update(mapOf(
+-                        "state" to "found",
+-                        "links" to verified.take(1000).map { mapOf("u" to it.u, "q" to it.q, "s" to it.s, "e" to it.e) },
+-                        "dv" to true,
+-                        "needsBrowser" to FieldValue.delete(),
+-                        "log" to log.takeLast(20),
+-                        "foundAt" to System.currentTimeMillis(),
+-                    )).await()
++                    PrepResults.write(job.id, job.name, job.kind, job.season, job.episode, v.q, v.u)
++                    wrote++
+                 } catch (_: Throwable) {}
+             }
+-        } finally { busy.set(false) }
++            PrepQueue.finish(this, job.id, PrepQueue.DONE, "وضع الجهاز: $wrote نتيجة اتكتبت في results")
++            PrepJournal.writeLinks(
++                PrepQueue.all(this).firstOrNull { it.id == job.id } ?: job,
++                verified.map { mapOf<String, Any?>("u" to it.u, "q" to it.q, "s" to it.s, "e" to it.e) }
++            )
++        } finally {
++            busy.set(false)
++            if (held.isNotBlank()) PrepQueue.release(this, held)
++        }
+     }
+ }
+ 
+diff --git a/app/src/main/java/com/filmko/app/Prep.kt b/app/src/main/java/com/filmko/app/Prep.kt
+index 4368087..6d5189e 100644
+--- a/app/src/main/java/com/filmko/app/Prep.kt
++++ b/app/src/main/java/com/filmko/app/Prep.kt
+@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -69,6 +70,7 @@ fun PrepPanel() {
+     var showSettings by remember { mutableStateOf(false) }
+     var links by remember { mutableStateOf<List<String>>(emptyList()) }
+     var cands by remember { mutableStateOf<List<PrepCand>>(emptyList()) }
++    var localRows by remember { mutableStateOf<List<PrepResult>>(emptyList()) }
+     var lastJob by remember { mutableStateOf("") }
+     var foundLinks by remember { mutableStateOf<List<String>>(emptyList()) }
+     val rows = remember { mutableStateOf<List<PrepResult>>(emptyList()) }
+@@ -85,13 +87,15 @@ fun PrepPanel() {
+         ctx.toast("تم النسخ ✓")
+     }
+ 
++    // السجل من الجهاز الأول: بيظهر والحصة خالصة، وFirestore مجرد إضافة لو رد
++    val rver by PrepResultsLocal.ver.collectAsState()
++    LaunchedEffect(rver) { localRows = PrepResultsLocal.all(ctx) }
+     DisposableEffect(Unit) {
+-        val reg = PrepResults.query().addSnapshotListener { snap, _ ->
++        val reg = try { PrepResults.query().addSnapshotListener { snap, _ ->
+             if (snap != null) {
+                 rows.value = snap.documents.map { PrepResults.of(it.id, it.data ?: mapOf()) }
+-            }
+-        }
+-        onDispose { try { reg.remove() } catch (_: Throwable) {} }
++            } } catch (_: Throwable) { null }
++        onDispose { try { reg?.remove() } catch (_: Throwable) {} }
+     }
+ 
+     val web = remember {
+@@ -335,8 +339,9 @@ fun PrepPanel() {
+             verticalArrangement = Arrangement.spacedBy(6.dp)
+         ) {
+             Text("النتائج", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
+-            if (rows.value.isEmpty()) Text("لسه مفيش نتايج", fontSize = 11.sp, color = C.Muted)
+-            rows.value.take(40).forEach { r ->
++            val shownRows = (localRows + rows.value).distinctBy { it.url }.sortedByDescending { it.at }
++            if (shownRows.isEmpty()) Text("لسه مفيش نتايج", fontSize = 11.sp, color = C.Muted)
++            shownRows.take(40).forEach { r ->
+                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                     Column(Modifier.weight(1f)) {
+                         Text(r.title, fontSize = 13.sp, color = C.Soft)
+diff --git a/app/src/main/java/com/filmko/app/PrepQueue.kt b/app/src/main/java/com/filmko/app/PrepQueue.kt
+index dec44cc..1ec51b5 100644
+--- a/app/src/main/java/com/filmko/app/PrepQueue.kt
++++ b/app/src/main/java/com/filmko/app/PrepQueue.kt
+@@ -205,12 +205,19 @@ object PrepQueue {
+     }
+ 
+     /** الوظيفة اللي عليها الدور. الحجز بيمنع خدمتين من شغل نفس الوظيفة في نفس الوقت. */
+-    fun claimNext(ctx: Context, owner: String): PrepJob? {
++    fun claimNext(ctx: Context, owner: String, escalateOnly: Boolean = false): PrepJob? {
+         val now = System.currentTimeMillis()
+         val jobs = all(ctx).toMutableList()
+         val i = jobs.indexOfFirst {
+-            it.state == SEARCHING && it.attempts < PrepLimits.MAX_ATTEMPTS &&
+-                it.nextTryAt <= now && (it.claim.isBlank() || now - it.claimAt > PrepLimits.CLAIM_TTL_MS)
++            val free = it.claim.isBlank() || now - it.claimAt > PrepLimits.CLAIM_TTL_MS
++            val due = it.nextTryAt <= now
++            if (escalateOnly) {
++                // اللي المتصفح المخفي فشل فيه: وضع الجهاز بيكمله بمتصفح حقيقي
++                (it.attempts >= PrepLimits.MAX_ATTEMPTS || it.stage == NEEDS_SCREEN) &&
++                    it.attempts < PrepLimits.MAX_ATTEMPTS * 2 && free && due
++            } else {
++                it.state == SEARCHING && it.attempts < PrepLimits.MAX_ATTEMPTS && free && due
++            }
+         }
+         if (i < 0) return null
+         val j = jobs[i].copy(claim = owner, claimAt = now, updated = now)
+@@ -268,6 +275,26 @@ object PrepJournal {
+         } catch (_: Throwable) {}
+     }
+ 
++    /** نفس الدفتر، ومعاه اللينكات اللي وضع الجهاز طلّعها — الكتابة بس، مفيش قراءة */
++    suspend fun writeLinks(job: PrepJob, links: List<Map<String, Any?>>) {
++        try {
++            val m = HashMap<String, Any?>()
++            m["state"] = job.state
++            m["name"] = job.name
++            m["site"] = job.site
++            m["kind"] = job.kind
++            m["attempts"] = job.attempts.toLong()
++            m["stage"] = job.stage
++            m["created"] = job.created
++            m["log"] = job.log.takeLast(20)
++            m["links"] = links
++            m["dv"] = true
++            m["foundAt"] = System.currentTimeMillis()
++            m["local"] = true
++            Repo.db.collection("prepjobs").document(job.id).set(m).await()
++        } catch (_: Throwable) {}
++    }
++
+     suspend fun writeById(ctx: Context, id: String) {
+         val j = PrepQueue.all(ctx).firstOrNull { it.id == id } ?: return
+         write(j)
+diff --git a/app/src/main/java/com/filmko/app/PrepResults.kt b/app/src/main/java/com/filmko/app/PrepResults.kt
+index 36cec64..fb0aed0 100644
+--- a/app/src/main/java/com/filmko/app/PrepResults.kt
++++ b/app/src/main/java/com/filmko/app/PrepResults.kt
+@@ -56,19 +56,29 @@ object PrepResults {
+         url: String,
+     ): String {
+         val id = newId()
+-        Repo.db.collection(COL).document(id).set(
+-            mapOf(
+-                "jobId" to jobId,
+-                "name" to name,
+-                "kind" to kind,
+-                "season" to season,
+-                "episode" to episode,
+-                "quality" to quality,
+-                "url" to url,
+-                "host" to hostOf(url),
+-                "at" to System.currentTimeMillis(),
++        val at = System.currentTimeMillis()
++        // المحلي الأول: النتيجة محفوظة على الجهاز قبل أي شبكة، والسجل بيقرا من هنا
++        try {
++            PrepResultsLocal.add(
++                Repo.appCtx,
++                PrepResult(id, jobId, name, kind, season, episode, quality, url, hostOf(url), at)
+             )
+-        ).await()
++        } catch (_: Throwable) {}
++        try {
++            Repo.db.collection(COL).document(id).set(
++                mapOf(
++                    "jobId" to jobId,
++                    "name" to name,
++                    "kind" to kind,
++                    "season" to season,
++                    "episode" to episode,
++                    "quality" to quality,
++                    "url" to url,
++                    "host" to hostOf(url),
++                    "at" to at,
++                )
++            ).await()
++        } catch (_: Throwable) {}
+         return id
+     }
+ 
+diff --git a/app/src/main/java/com/filmko/app/PrepResultsLocal.kt b/app/src/main/java/com/filmko/app/PrepResultsLocal.kt
+new file mode 100644
+index 0000000..e1fb082
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepResultsLocal.kt
+@@ -0,0 +1,71 @@
++package com.filmko.app
++
++import android.content.Context
++import kotlinx.coroutines.flow.MutableStateFlow
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * نتائج التهيئة على الجهاز.
++ * النتيجة بتتكتب هنا الأول (commit على القرص) وبعدها بتحاول في Firestore — فالسجل بيظهر والحصة خالصة،
++ * والنتيجة نفسها مش بتضيع لو الشبكة وقعت. لو الاتنين اختلفوا، اللي هنا هو اللي بيتعرض.
++ */
++object PrepResultsLocal {
++    private const val P = "prep_r"
++    private const val K = "rows"
++    private const val KEEP = 200
++
++    val ver = MutableStateFlow(0L)
++
++    private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
++
++    @Synchronized
++    fun all(ctx: Context): List<PrepResult> {
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null } ?: return emptyList()
++        val arr = try { JSONArray(raw) } catch (_: Throwable) { return emptyList() }
++        val out = ArrayList<PrepResult>(arr.length())
++        for (i in 0 until arr.length()) {
++            val o = arr.optJSONObject(i) ?: continue
++            out.add(
++                PrepResults.of(
++                    o.optString("id"),
++                    mapOf(
++                        "jobId" to o.optString("jobId"),
++                        "name" to o.optString("name"),
++                        "kind" to o.optString("kind"),
++                        "season" to o.optInt("season"),
++                        "episode" to o.optInt("episode"),
++                        "quality" to o.optInt("quality"),
++                        "url" to o.optString("url"),
++                        "host" to o.optString("host"),
++                        "at" to o.optLong("at"),
++                    )
++                )
++            )
++        }
++        return out.sortedByDescending { it.at }
++    }
++
++    @Synchronized
++    fun add(ctx: Context, r: PrepResult) {
++        val rows = all(ctx).toMutableList()
++        rows.add(0, r)
++        val arr = JSONArray()
++        for (x in rows.take(KEEP)) {
++            arr.put(JSONObject().apply {
++                put("id", x.id)
++                put("jobId", x.jobId)
++                put("name", x.name)
++                put("kind", x.kind)
++                put("season", x.season)
++                put("episode", x.episode)
++                put("quality", x.quality)
++                put("url", x.url)
++                put("host", x.host)
++                put("at", x.at)
++            })
++        }
++        try { sp(ctx).edit().putString(K, arr.toString()).commit() } catch (_: Throwable) {}
++        ver.value = ver.value + 1
++    }
++}
+-- 
+2.34.1
+
+
+From 54965aaf041093a64fa57519016cc281be909fef Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.app>
+Date: Mon, 7 Dec 2026 09:43:23 +0200
+Subject: [PATCH 3/5] prep guard: confirmed card is the record, link confirm
+ before publish, per-host extractor registry with unknown-host reporting,
+ pasted-source shape, best-effort needsBrowser import
+
+---
+ app/src/main/java/com/filmko/app/Prep.kt      | 85 ++++++++++++++-----
+ app/src/main/java/com/filmko/app/PrepCards.kt | 58 +++++++++++++
+ .../main/java/com/filmko/app/PrepEngine.kt    | 17 +++-
+ .../java/com/filmko/app/PrepExtractors.kt     | 60 +++++++++++++
+ .../main/java/com/filmko/app/PrepImport.kt    | 57 +++++++++++++
+ app/src/main/java/com/filmko/app/PrepQueue.kt | 19 +++++
+ .../java/com/filmko/app/PrepQueueService.kt   |  2 +
+ 7 files changed, 275 insertions(+), 23 deletions(-)
+ create mode 100644 app/src/main/java/com/filmko/app/PrepCards.kt
+ create mode 100644 app/src/main/java/com/filmko/app/PrepExtractors.kt
+ create mode 100644 app/src/main/java/com/filmko/app/PrepImport.kt
+
+diff --git a/app/src/main/java/com/filmko/app/Prep.kt b/app/src/main/java/com/filmko/app/Prep.kt
+index 6d5189e..9c0756d 100644
+--- a/app/src/main/java/com/filmko/app/Prep.kt
++++ b/app/src/main/java/com/filmko/app/Prep.kt
+@@ -72,6 +72,8 @@ fun PrepPanel() {
+     var cands by remember { mutableStateOf<List<PrepCand>>(emptyList()) }
+     var localRows by remember { mutableStateOf<List<PrepResult>>(emptyList()) }
+     var lastJob by remember { mutableStateOf("") }
++    var card by remember { mutableStateOf<PrepCand?>(null) }
++    var linkOk by remember { mutableStateOf(false) }
+     var foundLinks by remember { mutableStateOf<List<String>>(emptyList()) }
+     val rows = remember { mutableStateOf<List<PrepResult>>(emptyList()) }
+ 
+@@ -141,27 +143,44 @@ fun PrepPanel() {
+         }
+     }
+ 
+-    /** تأكيد المرشح: قبل الدوسة دي مفيش أي حاجة بتتحفظ — الحارس بيعرض وبيسأل، مش بيحفظ من نفسه */
+-    fun confirm(c: PrepCand, andKick: Boolean) {
++    /** الخطوة الأولى: تأكيد الكارت. التشغيل من هنا بيمشي على بيانات الكارت الكاملة، مش على الاسم المكتوب */
++    fun confirmCard(c: PrepCand) {
+         val jid = lastJob
+-        val urls = (foundLinks + listOf(c.url)).filter { it.isNotBlank() }.distinct()
+-        links = urls
++        val kd = c.kind.ifBlank { if (series) "series" else "movie" }
++        PrepCards.put(ctx, name.trim(), PrepCard(c.title, c.url, c.year, kd, System.currentTimeMillis()))
++        if (jid.isNotBlank()) {
++            PrepQueue.update(ctx, jid) {
++                it.copy(
++                    cardTitle = c.title, cardUrl = c.url, cardYear = c.year, cardKind = kd,
++                    stage = "card", log = (it.log + "اتأكد الكارت: " + c.title).takeLast(30)
++                )
++            }
++            PrepJournal.writeById(ctx, jid)
++        }
++        card = c
++        linkOk = false
++        log("الكارت اتأكد: " + c.title + " — دلوقتي بص على اللينك وأكده قبل ما يتنشر")
++    }
++
++    /** الخطوة التانية: تأكيد اللينك نفسه. بعدها بس بيتحفظ ويتنشر */
++    fun confirmLink(u: String) {
++        val jid = lastJob
++        val ex = PrepExtractors.of(u)
++        links = (listOf(u) + foundLinks).distinct()
+         scope.launch {
+             var n = 0
+-            for (u in urls.take(5)) {
+-                try {
+-                    PrepResults.write(jid, name.trim(), if (series) "series" else "movie",
+-                        0, (episode.toIntOrNull() ?: 0), 0, u)
+-                    n++
+-                } catch (_: Throwable) {}
+-            }
+-            log("تأكيد «" + c.title + "»: " + n + " نتيجة اتكتبت في results")
++            try {
++                PrepResults.write(jid, (card?.title ?: name.trim()), (card?.kind ?: if (series) "series" else "movie"),
++                    0, (episode.toIntOrNull() ?: 0), 0, u)
++                n++
++            } catch (_: Throwable) {}
++            log("اللينك اتأكد: " + u.take(70) + " — المستخرج: " + PrepExtractors.label(ex))
+             if (jid.isNotBlank()) {
+-                PrepQueue.finish(ctx, jid, PrepQueue.DONE, "اتأكد يدوياً — " + n + " نتيجة اتكتبت في results")
++                PrepQueue.update(ctx, jid) { it.copy(link = u, extractor = ex, stage = "link") }
++                PrepQueue.finish(ctx, jid, PrepQueue.DONE, "اللينك اتأكد (" + ex + ") — " + n + " نتيجة اتكتبت في results")
+                 PrepJournal.writeById(ctx, jid)
+             }
+-            cands = emptyList()
+-            if (andKick && n > 0) kickPrep(urls)
++            linkOk = n > 0
+         }
+     }
+ 
+@@ -177,7 +196,15 @@ fun PrepPanel() {
+         site = src
+         val kind = if (series) "series" else "movie"
+         val ep = episode.toIntOrNull() ?: 0
+-        val job = PrepQueue.add(ctx, name, src, kind, 0, ep)
++        // لو فيه كارت مؤكد للاسم ده، بنشتغل من بياناته الكاملة ومش بنرجع للاسم المكتوب
++        val card0 = PrepCards.get(ctx, name)
++        val query = card0?.title?.ifBlank { name.trim() } ?: name.trim()
++        val wantKind = card0?.kind?.ifBlank { kind } ?: kind
++        val wantYear = if (card0 != null && card0.year > 0) card0.year else PrepMatch.yearFromName(name)
++        if (card0 != null) log("بشتغل من الكارت المؤكد: " + card0.title + " — مش من الاسم المكتوب")
++        card = null
++        linkOk = false
++        val job = PrepQueue.add(ctx, query, src, wantKind, 0, ep)
+         val jid = job.id
+         lastJob = jid
+         val got = ArrayList<String>()
+@@ -189,7 +216,7 @@ fun PrepPanel() {
+             var err = ""
+             try {
+                 val r = withTimeoutOrNull(PrepLimits.RUN_MS + 30_000L) {
+-                    PrepHunt.run(web, src, listOf(name.trim()), { m -> log(m) }, kind, PrepMatch.yearFromName(name))
++                    PrepHunt.run(web, src, listOf(query), wantKind, wantYear) { m -> log(m) }
+                 }
+                 if (r == null) cut = true else all = r
+             } catch (e: Throwable) {
+@@ -220,10 +247,13 @@ fun PrepPanel() {
+                 val why = if (b == null) "مفيش نتايج على المصدر"
+                           else "أقرب حاجة " + (b.score * 100).toInt() + "% — " + b.why
+                 log("مفيش نتيجة مطابقة كفاية — " + why)
++                val unknown = PrepExtractors.unknownHosts(PrepHunt.lastSeen)
++                if (unknown.isNotEmpty()) log("دومينات من غير مستخرج في التشغيل ده: " + unknown.joinToString(", "))
+                 if (blocked) {
+                     PrepQueue.finish(ctx, jid, PrepQueue.NEEDS_SCREEN, "الموقع طلب تحقق بشري — افتح التهيئة والشاشة مفتوحة")
+                 } else {
+-                    PrepQueue.finish(ctx, jid, PrepQueue.FAILED, "مفيش نتيجة مطابقة: " + why)
++                    PrepQueue.finish(ctx, jid, PrepQueue.FAILED, "مفيش نتيجة مطابقة: " + why +
++                        (if (unknown.isNotEmpty()) " — دومينات من غير مستخرج: " + unknown.joinToString(", ") else ""))
+                 }
+                 PrepJournal.writeById(ctx, jid)
+                 return@launch
+@@ -311,15 +341,28 @@ fun PrepPanel() {
+                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).padding(12.dp),
+                 verticalArrangement = Arrangement.spacedBy(8.dp)
+             ) {
+-                Text("أكّد النتيجة الصح", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
++                Text("1. أكّد الكارت الصح", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
+                 cands.forEach { c ->
+                     Column(Modifier.fillMaxWidth()) {
+                         Text(c.title, fontSize = 13.sp, color = C.Soft)
+                         Text((c.score * 100).toInt().toString() + "% · " + c.why + (if (c.year > 0) " · " + c.year else ""), fontSize = 11.sp, color = C.Muted)
+                         Text(c.url, fontSize = 10.sp, color = C.Muted)
+                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+-                            TextButton(onClick = { confirm(c, false) }) { Text("احفظ") }
+-                            TextButton(onClick = { confirm(c, true) }) { Text("احفظ وكمّل للدورة") }
++                            TextButton(onClick = { confirmCard(c) }) { Text("أكّد الكارت") }
++                        }
++                    }
++                }
++                if (card != null) {
++                    Text("2. اللينك اللي هيتنشر — بص عليه وأكده", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = C.Soft)
++                    val all = (foundLinks + listOf((card as PrepCand).url)).filter { it.isNotBlank() }.distinct()
++                    if (all.isEmpty()) Text("مفيش لينك اتلقط — أكّد الكارت تاني أو جرّب تشغيل جديد", fontSize = 11.sp, color = C.Muted)
++                    all.take(6).forEach { u ->
++                        Column(Modifier.fillMaxWidth()) {
++                            Text(u, fontSize = 10.sp, color = C.Muted)
++                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                                Text("المستخرج: " + PrepExtractors.label(PrepExtractors.of(u)), fontSize = 10.sp, color = C.Muted)
++                                TextButton(onClick = { confirmLink(u) }) { Text(if (linkOk && links.contains(u)) "اتأكد ✓" else "أكّد اللينك") }
++                            }
+                         }
+                     }
+                 }
+diff --git a/app/src/main/java/com/filmko/app/PrepCards.kt b/app/src/main/java/com/filmko/app/PrepCards.kt
+new file mode 100644
+index 0000000..b4c1508
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepCards.kt
+@@ -0,0 +1,58 @@
++package com.filmko.app
++
++import android.content.Context
++import org.json.JSONObject
++
++/**
++ * الكارت المؤكد: بعد ما يتأكد، التشغيل بيمشي من بيانات الكارت الكاملة (العنوان، السنة، النوع)
++ * مش من الاسم اللي اتكتب بإيده. ولو الاسم اتكتب تاني بعد كده، الكارت المؤكد هو اللي بيمشي.
++ */
++data class PrepCard(
++    val title: String = "",
++    val url: String = "",
++    val year: Int = 0,
++    val kind: String = "movie",
++    val at: Long = 0L,
++) {
++    val usable: Boolean get() = title.isNotBlank() || url.isNotBlank()
++
++    fun json(): JSONObject = JSONObject().apply {
++        put("title", title); put("url", url); put("year", year); put("kind", kind); put("at", at)
++    }
++
++    companion object {
++        fun of(o: JSONObject) = PrepCard(
++            title = o.optString("title"),
++            url = o.optString("url"),
++            year = o.optInt("year", 0),
++            kind = o.optString("kind").ifBlank { "movie" },
++            at = o.optLong("at", 0L),
++        )
++    }
++}
++
++object PrepCards {
++    private const val P = "prep_c"
++    private const val K = "cards"
++
++    private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
++
++    private fun key(name: String): String = PrepMatch.norm(name).replace(' ', '_').ifBlank { "_" }
++
++    private fun read(ctx: Context): JSONObject {
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null } ?: return JSONObject()
++        return try { JSONObject(raw) } catch (_: Throwable) { JSONObject() }
++    }
++
++    fun get(ctx: Context, name: String): PrepCard? {
++        val o = read(ctx).optJSONObject(key(name)) ?: return null
++        val c = PrepCard.of(o)
++        return if (c.usable) c else null
++    }
++
++    fun put(ctx: Context, name: String, card: PrepCard) {
++        val o = read(ctx)
++        try { o.put(key(name), card.json()) } catch (_: Throwable) {}
++        try { sp(ctx).edit().putString(K, o.toString()).commit() } catch (_: Throwable) {}
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/PrepEngine.kt b/app/src/main/java/com/filmko/app/PrepEngine.kt
+index 14fa2ba..0a42d90 100644
+--- a/app/src/main/java/com/filmko/app/PrepEngine.kt
++++ b/app/src/main/java/com/filmko/app/PrepEngine.kt
+@@ -1117,6 +1117,9 @@ return out.join('\n');})()"""
+         private set
+     @Volatile var lastHumanBlocked: Boolean = false
+         private set
++    /** كل اللينكات اللي اتشافت في التشغيل، عشان نعرف الدومينات اللي مفيش ليها مستخرج */
++    @Volatile var lastSeen: List<String> = emptyList()
++        private set
+     private var runStart = 0L
+     private var humanSpent = 0L
+ 
+@@ -1149,18 +1152,25 @@ return out.join('\n');})()"""
+         web: PrepWeb,
+         siteIn: String,
+         names: List<String>,
+-        log: (String) -> Unit,
+         wantKind: String = "",
+         wantYear: Int = 0,
++        log: (String) -> Unit,
+     ): List<Found> {
+         lastCands = emptyList()
+         lastHumanBlocked = false
++        lastSeen = emptyList()
+         humanSpent = 0L
+         runStart = System.currentTimeMillis()
+         var site = siteIn.trim()
+         if (site.isBlank()) { log("✗ اكتب الموقع الأول"); return emptyList() }
+         if (!site.contains("://")) site = "https://$site"
+         site = site.trimEnd('/')
++        // مصدر ملزوق شكله لينك الفيديو نفسه: بناخده زي ما هو
++        if (site.substringBefore('?').lowercase().endsWith(".mp4")) {
++            log("المصدر نفسه ملف فيديو مباشر — باخده كاينك على طول")
++            lastSeen = listOf(site)
++            return listOf(Found("direct", site, 0))
++        }
+         try { web.allow(URL(site).host.substringAfter("www.")) } catch (_: Throwable) {}
+         srvOf.clear(); ordOf.clear(); pillFound.clear(); adCloses = 0; wall = false; refreshes = 0; reentries = 0; filmU = ""; lastWallLogged = 0; curSrv = "السيرفر الأول"
+         web.strictAds = true
+@@ -1169,7 +1179,9 @@ return out.join('\n');})()"""
+         log("حجب مشدد على الموقع كله: كل طلب مش من دومينات الموقع بيتمنع، وكل نافذة زيادة بتتمنع، والجدار بيتسجّل كل مرة ويختبي بصرياً")
+         web.clearSiteData()
+         log("بدء: الموقع $site — الأسماء: " + names.joinToString(" | "))
+-        val rootHtml = step(log, "فتح الرئيسية", "") { web.load("$site/", 2500, 40000) }
++        // لو المصدر ملزوق ومعاه مسار (صفحة فيلم مثلاً) بنفتحه زي ما هو، وإلا بنفتح الجذر
++        val startUrl = if (site.substringAfter("://").contains('/')) site else "$site/"
++        val rootHtml = step(log, "فتح الرئيسية", "") { web.load(startUrl, 2500, 40000) }
+         log("الرئيسية: " + rootHtml.length + " حرف — " + web.url().take(70))
+         if (rootHtml.isNotBlank() && web.js(HUMANJS) == "1") waitHuman(web, log, "الرئيسية")
+ 
+@@ -1217,6 +1229,7 @@ return out.join('\n');})()"""
+         fun add(u: String, q: Int) { if (!cands.containsKey(u)) cands[u] = q }
+         for (u in harvest(titleHtml)) add(u, 0)
+         for (u in web.hitList()) add(u, 0)
++        lastSeen = cands.keys.toList() + web.hitList()
+         log("روابط من صفحة العنوان: " + cands.size)
+         var res = resolve(cands.map { it.key to it.value }, log)
+ 
+diff --git a/app/src/main/java/com/filmko/app/PrepExtractors.kt b/app/src/main/java/com/filmko/app/PrepExtractors.kt
+new file mode 100644
+index 0000000..f3b0c30
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepExtractors.kt
+@@ -0,0 +1,60 @@
++package com.filmko.app
++
++import java.net.URL
++
++/**
++ * سجل المستخرجات: لكل شكل لينك مستخرج باسمه، وفيه مستخرج عام (أي mp4) كاحتياطي.
++ * كل لينك بيتسجل بمستخرجه، فلو شكل جديد فشل بيبان على طول مين الناقص بدل التخمين.
++ * ومفيش هنا أي حاجة بتلف حول تحقق بشري: التحقق بيتسجل والشاشة بتتطلب.
++ */
++object PrepExtractors {
++    data class Ex(val id: String, val label: String, val match: (String, String) -> Boolean)
++
++    private val REG = listOf(
++        Ex("reva", "cimanowtv uploads") { h, u -> h.contains("cimanowtv") && u.contains("/uploads/") },
++        Ex("jetload", "jetload") { h, _ -> h.contains("jetload") },
++        Ex("vk", "vk docs") { h, _ -> h.contains("vk.com") || h.contains("vk.ru") || h.contains("vkvideo") },
++        Ex("vkcdn", "vk cdn") { h, _ -> h.contains("vkuserphoto") || h.contains("userapi.com") },
++        Ex("forafile", "forafile") { h, _ -> h.contains("forafile") },
++        Ex("stream", "stream endpoint") { _, u -> u.contains("/api/videos/stream") },
++        Ex("direct", "generic mp4") { _, u -> u.substringBefore('?').lowercase().endsWith(".mp4") },
++    )
++
++    /** الدومينات اللي بنعرف نستخرج منها دلوقتي — دي القايمة اللي بتتعرض */
++    fun known(): List<String> = listOf(
++        "cimanowtv.com/uploads (reva)",
++        "jetload.*",
++        "vk.com / vk.ru / vkvideo.ru",
++        "vkuserphoto.ru / userapi.com",
++        "forafile.com",
++        "/api/videos/stream",
++        "أي ملف .mp4 مباشر (المستخرج العام)",
++    )
++
++    private fun host(u: String): String = try { URL(u).host.lowercase() } catch (_: Throwable) { "" }
++
++    /** اسم المستخرج اللي بيمسك اللينك، أو "none" لو مفيش واحد */
++    fun of(url: String): String {
++        val h = host(url)
++        for (e in REG) {
++            val ok = try { e.match(h, url) } catch (_: Throwable) { false }
++            if (ok) return e.id
++        }
++        return "none"
++    }
++
++    fun label(id: String): String = REG.firstOrNull { it.id == id }?.label ?: "مفيش مستخرج"
++
++    /** دومينات اتشافت في التشغيل ومفيش مستخرج بيمسكها */
++    fun unknownHosts(urls: List<String>): List<String> {
++        val out = LinkedHashSet<String>()
++        for (u in urls) {
++            if (u.isBlank()) continue
++            if (of(u) == "none") {
++                val h = host(u)
++                if (h.isNotBlank()) out.add(h)
++            }
++        }
++        return out.toList()
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/PrepImport.kt b/app/src/main/java/com/filmko/app/PrepImport.kt
+new file mode 100644
+index 0000000..0f8458b
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepImport.kt
+@@ -0,0 +1,57 @@
++package com.filmko.app
++
++import android.content.Context
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.tasks.await
++import kotlinx.coroutines.withTimeoutOrNull
++
++/**
++ * استيراد الكمالة: لو حد لسه بيكتب وظايف needsBrowser في Firestore بإيده، بنضمها للطابور المحلي
++ * مرة واحدة عند كل تشغيل للتطبيق. قراءة واحدة بسقف زمني، ولو فشلت (حصة/شبكة) بنسيبها للمرة الجاية
++ * من غير أي تكرار ولا انتظار ولا تعليق لأي حاجة تانية.
++ */
++object PrepImport {
++    private const val P = "prep_i"
++    private const val K = "done"
++    private val running = java.util.concurrent.atomic.AtomicBoolean(false)
++
++    fun once(ctx: Context) {
++        if (!running.compareAndSet(false, true)) return
++        kotlinx.coroutines.GlobalScope.launch(Dispatchers.IO) {
++            try {
++                val sp = ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
++                val done: Set<String> = sp.getStringSet(K, emptySet()) ?: emptySet()
++                val docs = withTimeoutOrNull(20_000L) {
++                    if (!AdminSession.ensure()) return@withTimeoutOrNull emptyList()
++                    Repo.db.collection("prepjobs").whereEqualTo("state", "searching").limit(20).get().await().documents
++                } ?: emptyList()
++                if (docs.isEmpty()) return@launch
++                val seen = HashSet<String>(done)
++                for (d in docs) {
++                    val site = (d.getString("needsBrowser") ?: "").trim()
++                    if (site.isBlank()) continue
++                    if (PrepQueue.all(ctx).any { it.id == d.id }) { seen.add(d.id); continue }
++                    val nm = listOfNotNull(d.getString("name"), d.getString("title"))
++                        .map { it.trim() }.firstOrNull { it.isNotBlank() } ?: continue
++                    val now = System.currentTimeMillis()
++                    PrepQueue.put(
++                        ctx,
++                        PrepJob(
++                            id = d.id,
++                            name = nm,
++                            site = site,
++                            kind = d.getString("kind") ?: "movie",
++                            state = PrepQueue.SEARCHING,
++                            stage = "imported",
++                            created = d.getLong("created") ?: now,
++                            updated = now,
++                            log = listOf("اتضم من Firestore (needsBrowser)"),
++                        )
++                    )
++                    seen.add(d.id)
++                }
++                sp.edit().putStringSet(K, seen).commit()
++            } catch (_: Throwable) {}
++        }
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/PrepQueue.kt b/app/src/main/java/com/filmko/app/PrepQueue.kt
+index 1ec51b5..321dea5 100644
+--- a/app/src/main/java/com/filmko/app/PrepQueue.kt
++++ b/app/src/main/java/com/filmko/app/PrepQueue.kt
+@@ -46,6 +46,13 @@ data class PrepJob(
+     val claim: String = "",
+     val claimAt: Long = 0L,
+     val log: List<String> = emptyList(),
++    // الكارت المؤكد واللينك المؤكد: التشغيل بيمشي من هنا مش من الاسم المكتوب
++    val cardTitle: String = "",
++    val cardUrl: String = "",
++    val cardYear: Int = 0,
++    val cardKind: String = "",
++    val link: String = "",
++    val extractor: String = "",
+ ) {
+     val terminal: Boolean get() = PrepQueue.isTerminal(state)
+ 
+@@ -65,6 +72,12 @@ data class PrepJob(
+         put("claim", claim)
+         put("claimAt", claimAt)
+         put("log", JSONArray(log))
++        put("cardTitle", cardTitle)
++        put("cardUrl", cardUrl)
++        put("cardYear", cardYear)
++        put("cardKind", cardKind)
++        put("link", link)
++        put("extractor", extractor)
+     }
+ 
+     companion object {
+@@ -88,6 +101,12 @@ data class PrepJob(
+                 claim = o.optString("claim"),
+                 claimAt = o.optLong("claimAt", 0L),
+                 log = lg,
++                cardTitle = o.optString("cardTitle"),
++                cardUrl = o.optString("cardUrl"),
++                cardYear = o.optInt("cardYear", 0),
++                cardKind = o.optString("cardKind"),
++                link = o.optString("link"),
++                extractor = o.optString("extractor"),
+             )
+         }
+     }
+diff --git a/app/src/main/java/com/filmko/app/PrepQueueService.kt b/app/src/main/java/com/filmko/app/PrepQueueService.kt
+index b303e3a..b75be82 100644
+--- a/app/src/main/java/com/filmko/app/PrepQueueService.kt
++++ b/app/src/main/java/com/filmko/app/PrepQueueService.kt
+@@ -81,6 +81,8 @@ class PrepQueueService : Service() {
+         else startForeground(FG_ID, note("بتبدأ"))
+         PrepState.running = true
+         push("شغالة")
++        // محاولة استيراد واحدة عند كل تشغيل (بسقف زمني، ولو فشلت بنسيبها للمرة الجاية)
++        PrepImport.once(this)
+         scope.launch {
+             while (PrepSwitch.on(this@PrepQueueService)) {
+                 try { tick() } catch (_: Throwable) {}
+-- 
+2.34.1
+
+
+From 0ef66255856e65ef480156efee2025cfa7f885d5 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.app>
+Date: Mon, 7 Dec 2026 09:45:09 +0200
+Subject: [PATCH 4/5] prep guard: learned mapping store (resolve before any
+ search, correct replaces, visible + deletable in the panel)
+
+---
+ app/src/main/java/com/filmko/app/Prep.kt      |  51 ++++++++-
+ .../main/java/com/filmko/app/PrepLearned.kt   | 108 ++++++++++++++++++
+ 2 files changed, 154 insertions(+), 5 deletions(-)
+ create mode 100644 app/src/main/java/com/filmko/app/PrepLearned.kt
+
+diff --git a/app/src/main/java/com/filmko/app/Prep.kt b/app/src/main/java/com/filmko/app/Prep.kt
+index 9c0756d..4a07919 100644
+--- a/app/src/main/java/com/filmko/app/Prep.kt
++++ b/app/src/main/java/com/filmko/app/Prep.kt
+@@ -74,6 +74,7 @@ fun PrepPanel() {
+     var lastJob by remember { mutableStateOf("") }
+     var card by remember { mutableStateOf<PrepCand?>(null) }
+     var linkOk by remember { mutableStateOf(false) }
++    var src0 by remember { mutableStateOf("") }
+     var foundLinks by remember { mutableStateOf<List<String>>(emptyList()) }
+     val rows = remember { mutableStateOf<List<PrepResult>>(emptyList()) }
+ 
+@@ -93,10 +94,13 @@ fun PrepPanel() {
+     val rver by PrepResultsLocal.ver.collectAsState()
+     LaunchedEffect(rver) { localRows = PrepResultsLocal.all(ctx) }
+     DisposableEffect(Unit) {
+-        val reg = try { PrepResults.query().addSnapshotListener { snap, _ ->
+-            if (snap != null) {
+-                rows.value = snap.documents.map { PrepResults.of(it.id, it.data ?: mapOf()) }
+-            } } catch (_: Throwable) { null }
++        val reg = try {
++            PrepResults.query().addSnapshotListener { snap, _ ->
++                if (snap != null) {
++                    rows.value = snap.documents.map { PrepResults.of(it.id, it.data ?: mapOf()) }
++                }
++            }
++        } catch (_: Throwable) { null }
+         onDispose { try { reg?.remove() } catch (_: Throwable) {} }
+     }
+ 
+@@ -155,7 +159,7 @@ fun PrepPanel() {
+                     stage = "card", log = (it.log + "اتأكد الكارت: " + c.title).takeLast(30)
+                 )
+             }
+-            PrepJournal.writeById(ctx, jid)
++            scope.launch { PrepJournal.writeById(ctx, jid) }
+         }
+         card = c
+         linkOk = false
+@@ -175,6 +179,8 @@ fun PrepPanel() {
+                 n++
+             } catch (_: Throwable) {}
+             log("اللينك اتأكد: " + u.take(70) + " — المستخرج: " + PrepExtractors.label(ex))
++            // بيتعلم: نفس الاسم+المصدر بيستبدل المدخل، مش بيضيف واحد تاني
++            PrepLearned.learn(ctx, name.trim(), src0, card, u)
+             if (jid.isNotBlank()) {
+                 PrepQueue.update(ctx, jid) { it.copy(link = u, extractor = ex, stage = "link") }
+                 PrepQueue.finish(ctx, jid, PrepQueue.DONE, "اللينك اتأكد (" + ex + ") — " + n + " نتيجة اتكتبت في results")
+@@ -194,6 +200,7 @@ fun PrepPanel() {
+         // المصدر بيتحفظ هنا: أي تغيير في الخانة بيمشي على التشغيل ده وعلى اللي بعده، من غير بناء جديد
+         val src = PrepSource.set(ctx, site)
+         site = src
++        src0 = src
+         val kind = if (series) "series" else "movie"
+         val ep = episode.toIntOrNull() ?: 0
+         // لو فيه كارت مؤكد للاسم ده، بنشتغل من بياناته الكاملة ومش بنرجع للاسم المكتوب
+@@ -204,6 +211,18 @@ fun PrepPanel() {
+         if (card0 != null) log("بشتغل من الكارت المؤكد: " + card0.title + " — مش من الاسم المكتوب")
+         card = null
+         linkOk = false
++        // الأول: اللي اتعلمناه قبل كده. لو مطابق، بنحل على طول من غير أي بحث
++        val learned = PrepLearned.resolve(ctx, name, src)
++        if (learned != null) {
++            val lc = PrepCand(learned.title, learned.link, learned.title, learned.year, learned.kind, 1.0, "من اللي اتعلمه قبل كده")
++            card = lc
++            links = listOf(learned.link)
++            foundLinks = listOf(learned.link)
++            linkOk = true
++            busy = false
++            log("اتحل من المخزن المتعلّم: " + learned.title + " — " + learned.link.take(70) + " (اتأكد قبل كده)")
++            return
++        }
+         val job = PrepQueue.add(ctx, query, src, wantKind, 0, ep)
+         val jid = job.id
+         lastJob = jid
+@@ -369,6 +388,28 @@ fun PrepPanel() {
+             }
+         }
+ 
++        // اللي اتعلمه: ظاهر وممكن يتمسح لو غلط
++        val lver by PrepLearned.ver.collectAsState()
++        val learnedRows = remember(lver) { PrepLearned.all(ctx) }
++        if (learnedRows.isNotEmpty()) {
++            Column(
++                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Card).padding(12.dp),
++                verticalArrangement = Arrangement.spacedBy(6.dp)
++            ) {
++                Text("اللي اتعلمه (" + learnedRows.size + ")", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = C.Soft)
++                learnedRows.take(20).forEach { e ->
++                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                        Column(Modifier.weight(1f)) {
++                            Text(e.title + (if (e.year > 0) " (" + e.year + ")" else ""), fontSize = 12.sp, color = C.Soft)
++                            Text(e.name + " · " + e.source, fontSize = 10.sp, color = C.Muted)
++                            Text(e.link, fontSize = 10.sp, color = C.Muted)
++                        }
++                        TextButton(onClick = { PrepLearned.remove(ctx, e.key) }) { Text("امسح", color = C.Red) }
++                    }
++                }
++            }
++        }
++
+         // اللوحة (v28)
+         Box(Modifier.fillMaxWidth().height(340.dp)) {
+             AndroidView(factory = { web.create() }, modifier = Modifier.fillMaxSize())
+diff --git a/app/src/main/java/com/filmko/app/PrepLearned.kt b/app/src/main/java/com/filmko/app/PrepLearned.kt
+new file mode 100644
+index 0000000..252fb39
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/PrepLearned.kt
+@@ -0,0 +1,108 @@
++package com.filmko.app
++
++import android.content.Context
++import kotlinx.coroutines.flow.MutableStateFlow
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * المخزن اللي بيتعلّم: كل مرة يتأكد كارت وبعده لينك، بنحفظ الاتنين على الجهاز
++ * (الاسم المطبع، رقم العمل، المصدر، اللينك اللي اشتغل، السنة، النوع، وقت التأكيد).
++ * التشغيل اللي بعده بيبص هنا الأول: لو الاسم متطبع بنفس الشكل، بيرجّع اللينك على طول من غير أي بحث.
++ * التصحيح بيستبدل المدخل، مش بيضيف واحد تاني — مفتاح واحد لكل اسم+مصدر.
++ */
++data class PrepLearnedEntry(
++    val key: String = "",
++    val name: String = "",
++    val titleId: String = "",
++    val source: String = "",
++    val link: String = "",
++    val title: String = "",
++    val year: Int = 0,
++    val kind: String = "movie",
++    val at: Long = 0L,
++) {
++    fun json(): JSONObject = JSONObject().apply {
++        put("key", key); put("name", name); put("titleId", titleId); put("source", source)
++        put("link", link); put("title", title); put("year", year); put("kind", kind); put("at", at)
++    }
++
++    companion object {
++        fun of(o: JSONObject) = PrepLearnedEntry(
++            key = o.optString("key"),
++            name = o.optString("name"),
++            titleId = o.optString("titleId"),
++            source = o.optString("source"),
++            link = o.optString("link"),
++            title = o.optString("title"),
++            year = o.optInt("year", 0),
++            kind = o.optString("kind").ifBlank { "movie" },
++            at = o.optLong("at", 0L),
++        )
++    }
++}
++
++object PrepLearned {
++    private const val P = "prep_l"
++    private const val K = "map"
++
++    val ver = MutableStateFlow(0L)
++
++    private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
++
++    /** مفتاح واحد لكل (اسم مطبع + دومين المصدر): نفس الاسم بأي كتابة = نفس المفتاح */
++    fun key(name: String, source: String): String =
++        PrepMatch.norm(name).replace(' ', '_').ifBlank { "_" } + "@" + PrepSource.hostOf(source)
++
++    @Synchronized
++    fun all(ctx: Context): List<PrepLearnedEntry> {
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null } ?: return emptyList()
++        val o = try { JSONObject(raw) } catch (_: Throwable) { return emptyList() }
++        val out = ArrayList<PrepLearnedEntry>()
++        for (k in o.keys()) {
++            val e = o.optJSONObject(k) ?: continue
++            out.add(PrepLearnedEntry.of(e))
++        }
++        return out.sortedByDescending { it.at }
++    }
++
++    fun resolve(ctx: Context, name: String, source: String): PrepLearnedEntry? {
++        val k = key(name, source)
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null } ?: return null
++        val o = try { JSONObject(raw) } catch (_: Throwable) { return null }
++        val e = o.optJSONObject(k) ?: return null
++        val v = PrepLearnedEntry.of(e)
++        return if (v.link.isNotBlank()) v else null
++    }
++
++    /** حفظ/تصحيح: نفس المفتاح بيستبدل، عمره ما بيضيف مدخل تاني */
++    @Synchronized
++    fun learn(ctx: Context, name: String, source: String, card: PrepCand?, link: String, titleId: String = "") {
++        val k = key(name, source)
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null }
++        val o = try { if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw) } catch (_: Throwable) { JSONObject() }
++        val e = PrepLearnedEntry(
++            key = k,
++            name = name.trim(),
++            titleId = titleId,
++            source = PrepSource.hostOf(source),
++            link = link.trim(),
++            title = card?.title ?: name.trim(),
++            year = card?.year ?: 0,
++            kind = card?.kind?.ifBlank { "movie" } ?: "movie",
++            at = System.currentTimeMillis(),
++        )
++        try { o.put(k, e.json()) } catch (_: Throwable) {}
++        try { sp(ctx).edit().putString(K, o.toString()).commit() } catch (_: Throwable) {}
++        ver.value = ver.value + 1
++    }
++
++    @Synchronized
++    fun remove(ctx: Context, key: String) {
++        val raw = try { sp(ctx).getString(K, null) } catch (_: Throwable) { null } ?: return
++        val o = try { JSONObject(raw) } catch (_: Throwable) { return }
++        try { o.remove(key) } catch (_: Throwable) {}
++        try { sp(ctx).edit().putString(K, o.toString()).commit() } catch (_: Throwable) {}
++        ver.value = ver.value + 1
++    }
++}
+-- 
+2.34.1
+
+
+From 78af25edb026c1446bed07ba6b9fd85743c008db Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.app>
+Date: Mon, 7 Dec 2026 09:48:23 +0200
+Subject: [PATCH 5/5] prep guard: fix PrepImport launch import (compile fix
+ from run 47774485004)
+
+---
+ app/src/main/java/com/filmko/app/Guards.kt    | 27 +++++++++++++++++--
+ .../main/java/com/filmko/app/PrepImport.kt    |  1 +
+ .../main/java/com/filmko/app/PrepLearned.kt   |  8 ++++--
+ 3 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Guards.kt b/app/src/main/java/com/filmko/app/Guards.kt
+index 62d85f8..720e12c 100644
+--- a/app/src/main/java/com/filmko/app/Guards.kt
++++ b/app/src/main/java/com/filmko/app/Guards.kt
+@@ -83,7 +83,8 @@ object AkwamGuard {
+         )
+         if (!r.startsWith("✓")) return r
+         // الحارس بيدوّر في TMDb فورًا (ولو الطلب ما وصلش، المراقب على السيرفر بيلقطه خلال 5 دقايق)
+-        VidLink.dispatch("akwam.yml", mapOf("mode" to "card"))
++        // بحث الكارت له ووركفلو لوحده بمهلة 3 دقايق ومجموعة تزامن خاصة: ما يقفش ورا مسح طويل
++        VidLink.dispatch("akwam_card.yml", mapOf("req" to q))
+         return "✓ بدوّر في TMDb: $q"
+     }
+ 
+@@ -201,7 +202,29 @@ fun AkwamNameCard() {
+         val req = (m["nameReq"] as? String).orEmpty()
+         val st = (m["nameState"] as? String).orEmpty()
+         if (req.isNotBlank()) Text("آخر طلب: $req", fontSize = 11.sp, color = C.Muted)
+-        if (st == "search") Text("بدوّر في TMDb…", fontSize = 12.sp, color = C.Muted)
++        // لو الخادم ما ردّش في 3 دقايق: الكارت بيقف وبيقول السبب، وفيه زرار يعيد الطلب
++        var stuck by remember(m["nameAt"]) { mutableStateOf(false) }
++        androidx.compose.runtime.LaunchedEffect(m["nameAt"]) {
++            stuck = false
++            if ((m["nameState"] as? String) == "search") {
++                kotlinx.coroutines.delay(180_000L)
++                if ((AkwamGuard.cfg.value["nameState"] as? String) == "search") stuck = true
++            }
++        }
++        if (st == "search" && !stuck) Text("بدوّر في TMDb…", fontSize = 12.sp, color = C.Muted)
++        if (st == "search" && stuck) {
++            Text("الخادم ما ردّش — الطلب اتأخر أكتر من 3 دقايق", fontSize = 12.sp, color = C.Red)
++            Text("آخر رد: " + AkwamGuard.lastLine(), fontSize = 11.sp, color = C.Muted)
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                GhostButton("جرّب تاني", { scope.launch { msg = AkwamGuard.ask(name); stuck = false } }, h = 34.dp)
++            }
++        }
++        if (st == "failed") {
++            Text("الطلب ما كملش: " + ((m["lastNote"] as? String).orEmpty().ifBlank { "من غير سبب مسجّل" }), fontSize = 12.sp, color = C.Red)
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                GhostButton("جرّب تاني", { scope.launch { msg = AkwamGuard.ask(name) } }, h = 34.dp)
++            }
++        }
+         if (st == "pick") {
+             Text("اختار العمل الصح:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+             for (cd in AkwamGuard.cards()) {
+diff --git a/app/src/main/java/com/filmko/app/PrepImport.kt b/app/src/main/java/com/filmko/app/PrepImport.kt
+index 0f8458b..ba57f6f 100644
+--- a/app/src/main/java/com/filmko/app/PrepImport.kt
++++ b/app/src/main/java/com/filmko/app/PrepImport.kt
+@@ -2,6 +2,7 @@ package com.filmko.app
+ 
+ import android.content.Context
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.launch
+ import kotlinx.coroutines.tasks.await
+ import kotlinx.coroutines.withTimeoutOrNull
+ 
+diff --git a/app/src/main/java/com/filmko/app/PrepLearned.kt b/app/src/main/java/com/filmko/app/PrepLearned.kt
+index 252fb39..4d5448a 100644
+--- a/app/src/main/java/com/filmko/app/PrepLearned.kt
++++ b/app/src/main/java/com/filmko/app/PrepLearned.kt
+@@ -51,8 +51,12 @@ object PrepLearned {
+     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences(P, Context.MODE_PRIVATE)
+ 
+     /** مفتاح واحد لكل (اسم مطبع + دومين المصدر): نفس الاسم بأي كتابة = نفس المفتاح */
+-    fun key(name: String, source: String): String =
+-        PrepMatch.norm(name).replace(' ', '_').ifBlank { "_" } + "@" + PrepSource.hostOf(source)
++    fun key(name: String, source: String): String {
++        // كلمات الاسم بعد التطبيع، من غير «ال» ومن غير كلمات الضجيج ومن غير الأرقام (السنة محفوظة كحقل)
++        val base = PrepMatch.tokens(name).filter { t -> !t.all { it.isDigit() } }.joinToString("_")
++            .ifBlank { PrepMatch.norm(name).replace(' ', '_') }
++        return base.ifBlank { "_" } + "@" + PrepSource.hostOf(source)
++    }
+ 
+     @Synchronized
+     fun all(ctx: Context): List<PrepLearnedEntry> {
+-- 
+2.34.1
+

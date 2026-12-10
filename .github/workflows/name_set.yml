@@ -1,0 +1,47 @@
+name: name set
+run-name: name set (${{ inputs.state }})
+on:
+  workflow_dispatch:
+    inputs:
+      req:
+        description: "الاسم المطلوب (سيبه فاضي لو بتختار كارت)"
+        required: false
+        default: ""
+      state:
+        description: "search = ابحث واعمل كروت | queued = اختار tmdb ده ونزّل | failed | idle"
+        required: false
+        default: "search"
+      tmdb:
+        description: "TMDb id المختار (لازم مع state=queued)"
+        required: false
+        default: "0"
+permissions:
+  contents: write
+concurrency:
+  group: name-set
+  cancel-in-progress: false
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - name: write state/name_req.json and push it (no Firestore needed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQ: ${{ inputs.req }}
+          ST: ${{ inputs.state }}
+          TMDB: ${{ inputs.tmdb }}
+        run: |
+          set -u
+          python3 tools/name_req_set.py
+          git config user.name "name-bot"; git config user.email "name@local"
+          git add state/name_req.json
+          git diff --cached --quiet && { echo "unchanged"; exit 0; }
+          git commit -qm "name request: state=${ST} req=${REQ} tmdb=${TMDB}"
+          for i in 1 2 3 4 5; do
+            git push -q "https://x:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:main && { echo pushed; exit 0; }
+            git fetch -q origin main && { git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true; }
+            sleep $((i*3))
+          done
+          echo "push failed"; exit 1

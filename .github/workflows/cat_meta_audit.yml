@@ -1,0 +1,55 @@
+name: cat meta audit
+run-name: cat meta audit (metadata gaps in the live catalog, no Firestore)
+on:
+  workflow_dispatch:
+    inputs:
+      limit: { description: "max titles to look up in TMDb (0 = all)", required: false, default: "12" }
+      write: { description: "write tools/cat_meta_tmdb.json and commit", required: false, default: "false" }
+      refresh: { description: "none | sample (5 titles) | all", required: false, default: "none" }
+      nameen: { description: "true = audit and fix every non-latin nameEn in the live index", required: false, default: "false" }
+permissions:
+  contents: write
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/cat_meta_audit.mjs
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      - name: fill metadata (TMDb first, source fallback)
+        env:
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+        run: |
+          set -eu
+          W=""
+          if [ "${{ inputs.write }}" = "true" ]; then W="--write"; fi
+          node tools/cat_meta_fill.mjs --limit "${{ inputs.limit }}" $W
+      - name: meta refresh (TMDb fields onto existing cards, links untouched)
+        if: ${{ inputs.refresh != 'none' }}
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: |
+          set -eu
+          R="${{ inputs.refresh }}"
+          if [ "$R" = "all" ]; then node tools/cat_meta_refresh.mjs --all; else node tools/cat_meta_refresh.mjs --limit=5; fi
+      - name: nameEn audit and fix
+        if: ${{ inputs.nameen == 'true' }}
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          TMDB_KEY: ${{ secrets.TMDB_KEY }}
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: node tools/cat_nameen_fix.mjs
+      - name: commit the metadata file
+        if: ${{ inputs.write == 'true' }}
+        run: |
+          git config user.name bot
+          git config user.email bot@users.noreply.github.com
+          git add tools/cat_meta_tmdb.json
+          if git diff --cached --quiet; then echo "metadata unchanged"; exit 0; fi
+          git commit -qm "cat meta: TMDb metadata per title with its source (tmdb/source)"
+          git pull --rebase -q || true
+          git push -q && echo "metadata pushed"

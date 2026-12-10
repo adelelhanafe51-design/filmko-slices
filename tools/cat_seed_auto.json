@@ -360,18 +360,6 @@
 "src": "fs"
 },
 {
-"id": "akc4ef417d1c",
-"name": "La ley de Alicia",
-"year": "2026",
-"type": "series",
-"section": "fo_series",
-"tmdb": 338562,
-"poster": "https://image.tmdb.org/t/p/w500/7o9nY3GO97jyeVWdtWr12nR0Qpt.jpg",
-"story": "عندما تنهار حياتها التي بنتها بعناية، تعود \"أليسيا\" إلى ممارسة القانون مجددًا، وتكتشف أنّ إعادة بناء مسيرتها تعني أيضًا إعادة تعريف ذاتها.",
-"page": "https://akwam.ss/series/5954/la-ley-de-alicia",
-"src": "fs"
-},
-{
 "id": "ak084635c914",
 "name": "ChiaroScuro",
 "year": "2026",
@@ -5249,19 +5237,6 @@
 "src": "as"
 },
 {
-"id": "ak4c85aa157c",
-"name": "عنبر الموت",
-"year": "2026",
-"type": "series",
-"section": "ar_series",
-"tmdb": 307825,
-"poster": "https://image.tmdb.org/t/p/w500/nEBozmg8wnhMuaXf2kBmeI48SXZ.jpg",
-"story": "بعد إدانتها بقتل ثلاثين مريضا عمدا في المستشفى التي تعمل بها، يظهر لنادية بصيص أخير من الأمل في هيئة رأفت. وبالرغم من اعترافها في لحظة ضعف بارتكاب الذنب الآثم، يتعهد الغريب الذي أرسله القدر بعتقها من حبل المشنقة.",
-"qn": 1256,
-"page": "https://akwam.ss/series/5997/عنبر-الموت",
-"src": "as"
-},
-{
 "id": "ak20c6ad30fd",
 "name": "عالم افتراضي",
 "year": "2026",
@@ -5272,19 +5247,6 @@
 "story": "تتغير حياة حسن، وهو معلم تاريخ، تغيراً جذرياً بعد تعرض ابنه لحدث صادم؛ وهو تحول يضعه أمام واقع جديد، ويثير تساؤلات عديدة حول تأثير العالم الرقمي على حياة الأفراد والأسر.",
 "qn": 1323,
 "page": "https://akwam.ss/series/6015/عالم-افتراضي",
-"src": "as"
-},
-{
-"id": "akd8cc6411f5",
-"name": "ليل خرمس",
-"year": "2026",
-"type": "series",
-"section": "ar_series",
-"tmdb": 341037,
-"poster": "https://image.tmdb.org/t/p/w500/pQcc44KM71aDoKUPz39iFhtb5Af.jpg",
-"story": "على متن سفينة معزولة في عرض البحر، تتحول رحلة فاخرة إلى كابوس نفسي مليء بالجرائم والغموض. وبين النوم واليقظة، تتلاشى الحدود بين الذنب والبراءة، فيما يحاول البعض تذكّر ما حدث ويسعى آخرون إلى إخفاء الحقيقة بلا أثر",
-"qn": 1399,
-"page": "https://akwam.ss/series/5941/ليل-خرمس",
 "src": "as"
 },
 {
@@ -5428,58 +5390,6 @@
 "story": "في عام 2017، قلبت عداءة غامضة يُطلق عليها اسم \"Mad Pooper\" حيًا هادئًا في كولورادو سبرينغز رأسًا على عقب بعد أن تم القبض عليها مرارًا وتكرارًا وهي تتغوط في الحديقة الأمامية لمنزل إحدى العائلات، تاركة وراءها سؤالًا ملحًا: من هو Mad Pooper؟",
 "qn": 1933,
 "page": "https://akwam.ss/series/6021/the-mad-pooper",
-"src": "fs"
-},
-{
-"id": "akb42c3bc5bf",
-"name": "En diciembre llegaban las brisas",
-"year": "2026",
-"type": "series",
-"section": "fo_series",
-"tmdb": 340516,
-"poster": "https://image.tmdb.org/t/p/w500/tczZnjpluajsheBCBdRNkk4akk2.jpg",
-"story": "هذه قصة حب: الحب بين الأصدقاء. أربع نساء من المجتمع الكولومبي الراقي يتحدين الأعراف ويكتشفن أن الرغبة هي التي تحدد مصيرهن.",
-"qn": 1944,
-"page": "https://akwam.ss/series/6019/the-december-breeze",
-"src": "fs"
-},
-{
-"id": "ak5caef6b570",
-"name": "Percy Jackson and the Olympians",
-"year": "2023",
-"type": "series",
-"section": "fo_series",
-"tmdb": 103540,
-"poster": "https://image.tmdb.org/t/p/w500/c9loCTYWZpzYBTJBvE3DtRw4DBb.jpg",
-"story": "يبحر \"بيرسي جاكسون\" إلى \"بحر الوحوش\" لإغاثة صديقه \"غروفر\" وإنقاذ المعسكر.",
-"qn": 1973,
-"page": "https://akwam.ss/series/5985/percy-jackson-and-the-olympians-الموسم-الثالث",
-"src": "fs"
-},
-{
-"id": "ak2685dab9a9",
-"name": "Dexter: Resurrection",
-"year": "2025",
-"type": "series",
-"section": "fo_series",
-"tmdb": 259909,
-"poster": "https://image.tmdb.org/t/p/w500/o2Oyi3boT100bY5kCP4MBiTeetO.jpg",
-"story": "يستيقظ دكستر مورغان من غيبوبته ليجد هاريسون قد اختفى دون أثر. يدرك دكستر وطأة ما حمّله ابنه، فينطلق إلى مدينة نيويورك، عازمًا على العثور عليه وتصحيح الأمور. لكن طي صفحة الماضي لن يكون سهلًا. عندما يصل أنجيل باتيستا من ميامي مترو بأسئلة، يدرك دكستر أن ماضيه يلاحقه بسرعة. وبينما يشق الأب والابن طريقهما في ظلام المدينة التي لا تنام، يجدان نفسيهما في وضع أعمق مما كانا يتخيلان - وأن المخرج الوحيد هو التعاون.",
-"qn": 2070,
-"page": "https://akwam.ss/series/5916/dexter-resurrection-الموسم-الثاني",
-"src": "fs"
-},
-{
-"id": "ak14579f6894",
-"name": "Abbott Elementary",
-"year": "2021",
-"type": "series",
-"section": "fo_series",
-"tmdb": 125935,
-"poster": "https://image.tmdb.org/t/p/w500/zk2aNVIHoapdWKOcaYp7PhX9SxD.jpg",
-"story": "في هذه الكوميديا ​​​​في مكان العمل، يتم جمع مجموعة من المعلمين المتفانين والمتحمسين - ومدير أصم قليلاً - معًا في مدرسة عامة في فيلادلفيا، حيث، على الرغم من الصعوبات المكدسة ضدهم، فإنهم مصممون على مساعدة طلابهم على النجاح في الحياة. على الرغم من أن عدد هؤلاء الموظفين الحكوميين المذهلين قد يكون أقل عددًا ويعانون من نقص التمويل، إلا أنهم يحبون ما يفعلونه - حتى لو كانوا لا يحبون موقف المنطقة التعليمية الأقل من ممتاز تجاه تعليم الأطفال.",
-"qn": 2137,
-"page": "https://akwam.ss/series/5834/abbott-elementary-الموسم-السادس",
 "src": "fs"
 },
 {
@@ -6378,5 +6288,122 @@
 "qn": 5946,
 "page": "https://akwam.ss/series/5497/طكه",
 "src": "as"
+},
+{
+"id": "ak4c85aa157c",
+"name": "عنبر الموت",
+"year": "2026",
+"type": "series",
+"section": "ar_series",
+"tmdb": 307825,
+"poster": "https://image.tmdb.org/t/p/w500/nEBozmg8wnhMuaXf2kBmeI48SXZ.jpg",
+"story": "بعد إدانتها بقتل ثلاثين مريضا عمدا في المستشفى التي تعمل بها، يظهر لنادية بصيص أخير من الأمل في هيئة رأفت. وبالرغم من اعترافها في لحظة ضعف بارتكاب الذنب الآثم، يتعهد الغريب الذي أرسله القدر بعتقها من حبل المشنقة.",
+"qn": 5956,
+"page": "https://akwam.ss/series/5997/عنبر-الموت",
+"src": "as"
+},
+{
+"id": "akd8cc6411f5",
+"name": "ليل خرمس",
+"year": "2026",
+"type": "series",
+"section": "ar_series",
+"tmdb": 341037,
+"poster": "https://image.tmdb.org/t/p/w500/pQcc44KM71aDoKUPz39iFhtb5Af.jpg",
+"story": "على متن سفينة معزولة في عرض البحر، تتحول رحلة فاخرة إلى كابوس نفسي مليء بالجرائم والغموض. وبين النوم واليقظة، تتلاشى الحدود بين الذنب والبراءة، فيما يحاول البعض تذكّر ما حدث ويسعى آخرون إلى إخفاء الحقيقة بلا أثر",
+"qn": 6032,
+"page": "https://akwam.ss/series/5941/ليل-خرمس",
+"src": "as"
+},
+{
+"id": "akabb3b25942",
+"name": "Bunt",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 338215,
+"poster": "https://image.tmdb.org/t/p/w500/dz8ilt25h9BOZ3tHw6JMNzd7Srt.jpg",
+"story": "1989 في بولندا الديمقراطية الجديدة. يجب على سجين متشدد وسياسي صاعد أن يتسابقا لتجنب إراقة الدماء في سجن مروكي، حيث تموت الطرق القديمة بصعوبة.",
+"qn": 6044,
+"page": "https://akwam.ss/series/6025/bunt",
+"src": "fs"
+},
+{
+"id": "akc4ef417d1c",
+"name": "La ley de Alicia",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 338562,
+"poster": "https://image.tmdb.org/t/p/w500/7o9nY3GO97jyeVWdtWr12nR0Qpt.jpg",
+"story": "عندما تنهار حياتها التي بنتها بعناية، تعود \"أليسيا\" إلى ممارسة القانون مجددًا، وتكتشف أنّ إعادة بناء مسيرتها تعني أيضًا إعادة تعريف ذاتها.",
+"qn": 6123,
+"page": "https://akwam.ss/series/5954/la-ley-de-alicia",
+"src": "fs"
+},
+{
+"id": "akb42c3bc5bf",
+"name": "En diciembre llegaban las brisas",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 340516,
+"poster": "https://image.tmdb.org/t/p/w500/tczZnjpluajsheBCBdRNkk4akk2.jpg",
+"story": "هذه قصة حب: الحب بين الأصدقاء. أربع نساء من المجتمع الكولومبي الراقي يتحدين الأعراف ويكتشفن أن الرغبة هي التي تحدد مصيرهن.",
+"qn": 6134,
+"page": "https://akwam.ss/series/6019/the-december-breeze",
+"src": "fs"
+},
+{
+"id": "ak5caef6b570",
+"name": "Percy Jackson and the Olympians",
+"year": "2023",
+"type": "series",
+"section": "fo_series",
+"tmdb": 103540,
+"poster": "https://image.tmdb.org/t/p/w500/c9loCTYWZpzYBTJBvE3DtRw4DBb.jpg",
+"story": "يبحر \"بيرسي جاكسون\" إلى \"بحر الوحوش\" لإغاثة صديقه \"غروفر\" وإنقاذ المعسكر.",
+"qn": 6163,
+"page": "https://akwam.ss/series/5985/percy-jackson-and-the-olympians-الموسم-الثالث",
+"src": "fs"
+},
+{
+"id": "ak2685dab9a9",
+"name": "Dexter: Resurrection",
+"year": "2025",
+"type": "series",
+"section": "fo_series",
+"tmdb": 259909,
+"poster": "https://image.tmdb.org/t/p/w500/o2Oyi3boT100bY5kCP4MBiTeetO.jpg",
+"story": "يستيقظ دكستر مورغان من غيبوبته ليجد هاريسون قد اختفى دون أثر. يدرك دكستر وطأة ما حمّله ابنه، فينطلق إلى مدينة نيويورك، عازمًا على العثور عليه وتصحيح الأمور. لكن طي صفحة الماضي لن يكون سهلًا. عندما يصل أنجيل باتيستا من ميامي مترو بأسئلة، يدرك دكستر أن ماضيه يلاحقه بسرعة. وبينما يشق الأب والابن طريقهما في ظلام المدينة التي لا تنام، يجدان نفسيهما في وضع أعمق مما كانا يتخيلان - وأن المخرج الوحيد هو التعاون.",
+"qn": 6260,
+"page": "https://akwam.ss/series/5916/dexter-resurrection-الموسم-الثاني",
+"src": "fs"
+},
+{
+"id": "ak14579f6894",
+"name": "Abbott Elementary",
+"year": "2021",
+"type": "series",
+"section": "fo_series",
+"tmdb": 125935,
+"poster": "https://image.tmdb.org/t/p/w500/zk2aNVIHoapdWKOcaYp7PhX9SxD.jpg",
+"story": "في هذه الكوميديا ​​​​في مكان العمل، يتم جمع مجموعة من المعلمين المتفانين والمتحمسين - ومدير أصم قليلاً - معًا في مدرسة عامة في فيلادلفيا، حيث، على الرغم من الصعوبات المكدسة ضدهم، فإنهم مصممون على مساعدة طلابهم على النجاح في الحياة. على الرغم من أن عدد هؤلاء الموظفين الحكوميين المذهلين قد يكون أقل عددًا ويعانون من نقص التمويل، إلا أنهم يحبون ما يفعلونه - حتى لو كانوا لا يحبون موقف المنطقة التعليمية الأقل من ممتاز تجاه تعليم الأطفال.",
+"qn": 6327,
+"page": "https://akwam.ss/series/5834/abbott-elementary-الموسم-السادس",
+"src": "fs"
+},
+{
+"id": "ak92a7c094e3",
+"name": "Long Day&amp;#039;s Journey into Night",
+"year": "2026",
+"type": "movie",
+"section": "fo_movie",
+"tmdb": 0,
+"poster": "https://img-akwam.dl365s.com/thumb/830x506/uploads/IsLbC.webp",
+"story": "",
+"qn": 6348,
+"page": "https://akwam.ss/movie/11790/long-day-s-journey-into-night",
+"src": "fm"
 }
 ]

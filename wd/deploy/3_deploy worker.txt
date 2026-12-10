@@ -1,0 +1,28 @@
+﻿2026-12-07T06:50:39.2718324Z ##[group]Run set -euo pipefail
+2026-12-07T06:50:39.2718834Z [36;1mset -euo pipefail[0m
+2026-12-07T06:50:39.2719334Z [36;1mnpx --yes wrangler@3 deploy 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[redacted]/g' | tail -20[0m
+2026-12-07T06:50:39.2750229Z shell: /usr/bin/bash -e {0}
+2026-12-07T06:50:39.2750579Z env:
+2026-12-07T06:50:39.2751111Z   CLOUDFLARE_API_TOKEN: ***
+2026-12-07T06:50:39.2751471Z   CLOUDFLARE_ACCOUNT_ID: 03f0c72aa6bcf6f094357d84e6429953
+2026-12-07T06:50:39.2752041Z ##[endgroup]
+2026-12-07T06:50:49.6253766Z 
+2026-12-07T06:50:49.6256442Z [33m▲ [43;33m[[43;30mWARNING[43;33m][0m [1mThe version of Wrangler you are using is now out-of-date.[0m
+2026-12-07T06:50:49.6257640Z 
+2026-12-07T06:50:49.6258079Z   Please update to the latest version to prevent critical errors.
+2026-12-07T06:50:49.6259057Z   Run `npm install --save-dev wrangler@4` to update to the latest version.
+2026-12-07T06:50:49.6259644Z   After installation, run Wrangler with `npx wrangler`.
+2026-12-07T06:50:49.6259909Z 
+2026-12-07T06:50:49.6260248Z 
+2026-12-07T06:50:49.6260414Z Total Upload: 35.94 KiB / gzip: 9.93 KiB
+2026-12-07T06:50:49.6260793Z Your worker has access to the following bindings:
+2026-12-07T06:50:49.6261120Z - KV Namespaces:
+2026-12-07T06:50:49.6261394Z   - STATE: [redacted]
+2026-12-07T06:50:49.6261739Z Uploaded filmko-cron (1.38 sec)
+2026-12-07T06:50:49.6262168Z Deployed filmko-cron triggers (0.47 sec)
+2026-12-07T06:50:49.6262579Z   https://filmko-cron.maser0000000.workers.dev
+2026-12-07T06:50:49.6262968Z   schedule: * * * * *
+2026-12-07T06:50:49.6263231Z   schedule: */5 * * * *
+2026-12-07T06:50:49.6263533Z Current Version ID: [redacted]
+2026-12-07T06:50:49.6263705Z 
+2026-12-07T06:50:49.6264309Z Cloudflare collects anonymous telemetry about your usage of Wrangler. Learn more at https://github.com/cloudflare/workers-sdk/tree/main/packages/wrangler/telemetry.md

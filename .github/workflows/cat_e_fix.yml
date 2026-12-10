@@ -1,0 +1,20 @@
+name: cat e fix
+run-name: cat e fix (season/number/play for every /cat/e row, no Firestore)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: cat-e-fix
+  cancel-in-progress: false
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SITE_URL: https://filmko-main.web.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: normalize /cat/e and deploy
+        run: python3 tools/cat_e_normalize.py

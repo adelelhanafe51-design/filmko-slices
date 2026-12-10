@@ -1,0 +1,49 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 6630e1c..02c89b8 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -18,8 +18,8 @@ android {
+         applicationId = "com.filmko.app"
+         minSdk = 23
+         targetSdk = 34
+-        versionCode = 137
+-        versionName = "2.8.52"
++        versionCode = 147
++        versionName = "2.8.62"
+         // مفتاح الختم من ملف خارج الريبو (غير موجود = فاضي، والقراءة العادية تفضل شغالة)
+         val sealFile = System.getenv("SEAL_KEY_FILE")?.let { File(it) }
+         val sealKey = if (sealFile != null && sealFile.exists()) sealFile.readText().trim() else ""
+diff --git a/app/src/main/java/com/filmko/app/HeroSlider.kt b/app/src/main/java/com/filmko/app/HeroSlider.kt
+index 6011e85..ae263f5 100644
+--- a/app/src/main/java/com/filmko/app/HeroSlider.kt
++++ b/app/src/main/java/com/filmko/app/HeroSlider.kt
+@@ -60,7 +60,7 @@ class HomeOpts(private val c: Map<String, Any?>) {
+     val slider = b("hmSlider", true)
+     val auto = b("hmAuto", true)
+     val secs = i("hmSecs", 5, 2, 20)
+-    val perSec = i("hmPer", 2, 1, 2)
++    val perSec = i("hmPer", 1, 1, 2)   // شريحة واحدة من كل قسم (Adel 03:07)
+     val max = i("hmMax", 6, 1, 8)
+     val badges = b("hmBadges", true)
+     val tint = b("hmTint", true)
+@@ -76,7 +76,9 @@ class HomeOpts(private val c: Map<String, Any?>) {
+     val perf = (c["hmPerf"] as? String)?.takeIf { it in listOf("auto", "on", "off") } ?: "auto"
+ 
+     // أحدث عمل من كل قسم من الأربعة (بالتناوب بينهم)، والمثبّت من الإدارة في الأول
+-    fun slides(sorted: List<Title>, hidden: Set<String>): List<Title> {
++    fun slides(rows: List<Title>, hidden: Set<String>): List<Title> {
++        // الشرائح بترتيب الإضافة (createdAt) مش ترتيب الإنتاج (Adel 02:49): الصفوف تفضل بتاريخ الإنتاج، والسلايدر بأحدث المضاف
++        val sorted = rows.sortedByDescending { it.createdAt }
+         val pool = sorted.filter { it.poster.isNotBlank() && it.id !in excluded }
+         val per = SECTIONS.map { it.first }.filter { it !in hidden && it !in sliderHide }
+             .map { s -> pool.filter { it.section == s }.take(perSec) }
+diff --git a/app/src/main/java/com/filmko/app/Models.kt b/app/src/main/java/com/filmko/app/Models.kt
+--- a/app/src/main/java/com/filmko/app/Models.kt
++++ b/app/src/main/java/com/filmko/app/Models.kt
+@@ -142,5 +142,5 @@
+ fun Title.releaseKey(): String {
+     val y = releaseYear()
+     val d = rd.trim()
+-    return if (d.length >= 10 && d.take(4).toIntOrNull() == y) d.take(10) else String.format(java.util.Locale.US, "%04d-01-01", y)
++    return if (d.length >= 10) d.take(10) else String.format(java.util.Locale.US, "%04d-01-01", y)
+ }

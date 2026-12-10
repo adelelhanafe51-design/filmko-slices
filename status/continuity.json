@@ -1,0 +1,36 @@
+{
+ "at": "2026-12-10T09:35:35.665998+00:00",
+ "v30": 2,
+ "v60": 2,
+ "rate_per_hour": 2,
+ "stalled": true,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 4,
+   "queued": 34,
+   "pending": 4,
+   "oldest": {
+    "run": 48513653432,
+    "name": "fetch akbc98356902",
+    "age": 14
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  }
+ }
+}

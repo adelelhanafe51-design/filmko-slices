@@ -1,0 +1,31 @@
+name: cat field audit
+run-name: cat field audit (static catalog, read only)
+# Read-only: opens the published /cat/index.json sealed blobs and reports, per field, what is present.
+# Writes nothing to Hosting, Firestore or any release; only state/cat_field_audit.json in git + the log.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: commit the report to git
+        type: boolean
+        default: true
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: audit
+        run: |
+          set -u
+          node tools/cat_field_audit.mjs
+      - name: keep the report (permanent, in git)
+        if: ${{ inputs.commit }}
+        run: |
+          git config user.name filmko; git config user.email f@f
+          git add state/cat_field_audit.json
+          git diff --cached --quiet || { git commit -qm "cat field audit"; git pull -q --rebase origin main || true; git push -q origin HEAD:main; }

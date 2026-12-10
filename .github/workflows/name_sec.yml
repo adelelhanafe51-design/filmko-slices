@@ -1,0 +1,29 @@
+name: name section
+run-name: name section (أقسام بالبحث بالاسم)
+on:
+  workflow_dispatch:
+    inputs:
+      only_ids:
+        description: "معرّفات محددة (فاصلة) — سيبها فاضية للكل"
+        required: false
+        default: ""
+      limit:
+        description: "حد أقصى للعدد (0 = الكل)"
+        required: false
+        default: "0"
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: resolve
+        env:
+          ONLY_IDS: ${{ inputs.only_ids }}
+          LIMIT: ${{ inputs.limit }}
+        run: python3 tools/cat_name_sec.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: name_sec, path: /tmp/name_sec.json }

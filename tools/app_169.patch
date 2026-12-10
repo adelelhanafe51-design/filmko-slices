@@ -1,0 +1,299 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a0e7fff..c540ece 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -17,8 +17,8 @@ android {
+         applicationId = "com.filmko.app"
+         minSdk = 23
+         targetSdk = 34
+-        versionCode = 168
+-        versionName = "2.8.83"
++        versionCode = 169
++        versionName = "2.8.84"
+         // مفتاح الختم من ملف خارج الريبو (غير موجود = فاضي، والقراءة العادية تفضل شغالة)
+         val sealFile = System.getenv("SEAL_KEY_FILE")?.let { File(it) }
+         val sealKey = if (sealFile != null && sealFile.exists()) sealFile.readText().trim() else ""
+diff --git a/app/src/main/java/com/filmko/app/Cat.kt b/app/src/main/java/com/filmko/app/Cat.kt
+index 78f3877..1ad82ee 100644
+--- a/app/src/main/java/com/filmko/app/Cat.kt
++++ b/app/src/main/java/com/filmko/app/Cat.kt
+@@ -22,18 +22,54 @@ object Cat {
+         return m
+     }
+ 
+-    /** كل العناوين المنشورة من الفهرس الساكن */
+-    suspend fun titles(): List<Title> = try {
+-        val j = JSONObject(quick(base() + "index.json"))
+-        val arr = j.optJSONArray("titles") ?: return emptyList()
+-        (0 until arr.length()).mapNotNull { i ->
+-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+-            val id = o.optString("id")
+-            if (id.isBlank()) return@mapNotNull null
+-            val d = o.optJSONObject("d") ?: JSONObject()
+-            titleOf(id, Seal.open(id, mapOfJson(d)))
+-        }
+-    } catch (_: Throwable) { emptyList() }
++    /** 169: نسخة محفوظة من الفهرس على الجهاز — الرئيسية تفتح بيها فورًا وحتى بدون نت */
++    private fun idxFile(): java.io.File = java.io.File(Repo.appCtx.filesDir, "cat_index.json")
++
++    private fun cachedIndex(): String? = try {
++        val f = idxFile()
++        if (f.exists() && f.length() > 1024L) f.readText(Charsets.UTF_8) else null
++    } catch (_: Throwable) { null }
++
++    private fun storeIndex(t: String) {
++        try {
++            val f = idxFile()
++            val tmp = java.io.File(f.parentFile, "cat_index.tmp")
++            tmp.writeText(t, Charsets.UTF_8)
++            if (f.exists()) f.delete()
++            if (!tmp.renameTo(f)) { f.writeText(t, Charsets.UTF_8); tmp.delete() }
++        } catch (_: Throwable) {}
++    }
++
++    /** كل العناوين المنشورة من النسخة المحفوظة (بدون شبكة) */
++    fun titlesCached(): List<Title> = parse(cachedIndex())
++
++    /** كل العناوين المنشورة من الفهرس الساكن — وبيحفظ نسخة على الجهاز للفتحة الجاية */
++    suspend fun titles(): List<Title> {
++        val txt = try { quick(base() + "index.json") } catch (_: Throwable) { null }
++        if (txt.isNullOrBlank()) return titlesCached()
++        val l = parse(txt)
++        if (l.isEmpty()) return titlesCached()
++        storeIndex(txt)
++        return l
++    }
++
++    /** فك كل عنوان لوحده: عنوان واحد بايظ ميسقطش الكتالوج كله */
++    private fun parse(txt: String?): List<Title> {
++        if (txt.isNullOrBlank()) return emptyList()
++        return try {
++            val j = JSONObject(txt)
++            val arr = j.optJSONArray("titles") ?: return emptyList()
++            (0 until arr.length()).mapNotNull { i ->
++                try {
++                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
++                    val id = o.optString("id")
++                    if (id.isBlank()) return@mapNotNull null
++                    val d = o.optJSONObject("d") ?: JSONObject()
++                    titleOf(id, Seal.open(id, mapOfJson(d)))
++                } catch (_: Throwable) { null }
++            }
++        } catch (_: Throwable) { emptyList() }
++    }
+ 
+     /** حلقات مسلسل من ملفه الساكن /cat/e/<id>.json */
+     suspend fun episodes(titleId: String): List<Episode> = try {
+@@ -46,14 +82,19 @@ object Cat {
+         }.sortedWith(compareBy({ it.season }, { it.number }))
+     } catch (_: Throwable) { emptyList() }
+ 
+-    /** مهلة قصيرة (1.5 ث): فشل سريع أهم من الانتظار — مفيش تعليق للمستخدم */
++    /** 169: مهل أوسع — الفهرس 553 كيلوبايت، ومهلة 1.5 ث كانت بتفشّل التحميل على نت الموبايل */
+     private suspend fun quick(u: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+         val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+-        c.connectTimeout = 1500
+-        c.readTimeout = 1500
++        c.connectTimeout = 8000
++        c.readTimeout = 20000
+         c.useCaches = false
++        // 169: الاستضافة بتقدم gzip لو طلبناه (553 كيلو → 309 كيلو) — Java مش بيطلبه لوحده
++        c.setRequestProperty("Accept-Encoding", "gzip")
+         try {
+-            c.inputStream.bufferedReader().readText()
++            val ins: java.io.InputStream = c.inputStream
++            val enc = (c.contentEncoding ?: "").lowercase()
++            val s2 = if (enc.contains("gzip")) java.util.zip.GZIPInputStream(ins) else ins
++            s2.bufferedReader().readText()
+         } finally {
+             c.disconnect()
+         }
+@@ -164,13 +205,17 @@ object Cat {
+ 
+     // ---------- 167: قراءة متزامنة للمرايا والمفاتيح من الملفات الساكنة (بدون فايرستور) ----------
+     /** قراءة نص متزامنة (بتتنادى من خيوط خلفية: التشغيل/التحميل) */
+-    fun rawSync(path: String, ms: Int = 4000): String? = try {
++    fun rawSync(path: String, ms: Int = 8000): String? = try {
+         val c = java.net.URL(base() + path).openConnection() as java.net.HttpURLConnection
+         c.connectTimeout = ms
+         c.readTimeout = ms
+         c.useCaches = false
++        c.setRequestProperty("Accept-Encoding", "gzip")
+         try {
+-            val t = c.inputStream.bufferedReader().readText()
++            val ins: java.io.InputStream = c.inputStream
++            val enc = (c.contentEncoding ?: "").lowercase()
++            val s2 = if (enc.contains("gzip")) java.util.zip.GZIPInputStream(ins) else ins
++            val t = s2.bufferedReader().readText()
+             if (t.trimStart().startsWith("{")) t else null
+         } finally { c.disconnect() }
+     } catch (_: Throwable) { null }
+diff --git a/app/src/main/java/com/filmko/app/Repo.kt b/app/src/main/java/com/filmko/app/Repo.kt
+index a7063e0..394e4b1 100644
+--- a/app/src/main/java/com/filmko/app/Repo.kt
++++ b/app/src/main/java/com/filmko/app/Repo.kt
+@@ -55,79 +55,74 @@ object Repo {
+         if (auth.currentUser?.email != null) auth.signOut()
+         Stats.init()
+         startTitles()
+-        // الإعدادات: الملف الساكن /cat/app.json أولًا (بلا كوتة، وبيفضل شغال لو فايرستور 429)، وفايرستور يحدّث بعدها لو رد
++        // 169: الإعدادات من الملف الساكن /cat/app.json بس — مفيش فايرستور ومفيش انتظار لأي رد منه
+         kotlinx.coroutines.GlobalScope.launch {
+-            val c = try { Cat.appCfg() } catch (_: Throwable) { emptyMap() }
+-            if (c.isNotEmpty() && appCfg.value.isEmpty()) appCfg.value = c
+-        }
+-        db.collection("config").document("app").addSnapshotListener { s, _ ->
+-            val d = s?.data
+-            if (d != null && d.isNotEmpty()) appCfg.value = d
++            var n = 0
++            while (true) {
++                val c = try { Cat.appCfg() } catch (_: Throwable) { emptyMap() }
++                if (c.isNotEmpty()) { appCfg.value = c; break }
++                n++
++                if (n > 12) break
++                kotlinx.coroutines.delay(minOf(60_000L, 2_000L shl minOf(n, 5)))
++            }
+         }
+-        db.collection("config").document("dbptr").addSnapshotListener { s, _ -> DbSwitch.cachePointer(appCtx, s?.getString("url"), s?.getString("pub")) }
+         kotlinx.coroutines.GlobalScope.launch { kotlinx.coroutines.delay(20_000L); DbSwitch.checkPointer(appCtx); DbSwitch.autoFailover(appCtx) }
+         Thread { try { Thread.sleep(20_000L); Storage.watch(); Support.watch() } catch (_: Throwable) {} }.start()
+         ensureUser()
+     }
+ 
+-    @Volatile private var retryN = 0
+     val fromCache = kotlinx.coroutines.flow.MutableStateFlow(false)
++    @Volatile private var titleJob: kotlinx.coroutines.Job? = null
+ 
++    /**
++     * 169: الكتالوج الساكن /cat هو المصدر الوحيد — مفيش فايرستور ولا انتظار لأي رد منه.
++     * الترتيب: النسخة المحفوظة على الجهاز (بتظهر فورًا وحتى بدون نت) ثم الشبكة بإعادة محاولة مستمرة.
++     */
+     fun startTitles() {
+         reg?.remove()
+-        // الكتالوج الساكن /cat/index.json أولًا: بيظهر فورًا وبيشتغل لو فايرستور 429؛ فايرستور يستبدله لو رد
+-        if (!loaded.value) kotlinx.coroutines.GlobalScope.launch {
+-            val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
+-            if (l.isNotEmpty() && !loaded.value) {
+-                titles.value = l
++        reg = null
++        if (loaded.value) return
++        if (titleJob?.isActive == true) return
++        titleJob = kotlinx.coroutines.GlobalScope.launch {
++            val cached = try { Cat.titlesCached() } catch (_: Throwable) { emptyList() }
++            if (cached.isNotEmpty() && !loaded.value) {
++                titles.value = cached
+                 loaded.value = true
+                 fromCache.value = true
+                 loadError.value = false
+             }
+-        }
+-        reg = db.collection("titles").orderBy("createdAt", Query.Direction.DESCENDING).limit(limit)
+-            .addSnapshotListener(kotlinx.coroutines.Dispatchers.IO.asExecutor()) { s, e ->
+-                if (s != null) {
+-                    retryN = 0
+-                    fromCache.value = s.metadata.isFromCache
+-                    val l = s.documents.mapNotNull { it.toTitle() }
+-                    // 167: رد فايرستور الفاضي ميمسحش الكتالوج الساكن المعروض
+-                    if (l.isNotEmpty()) {
+-                        titles.value = l + extra.values.filter { e2 -> l.none { it.id == e2.id } }
+-                        loaded.value = true
+-                    }
+-                    try { AutoPilot.pruneMissing() } catch (_: Throwable) {}
++            var n = 0
++            while (true) {
++                val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
++                if (l.isNotEmpty()) {
++                    titles.value = mergeExtra(l)
++                    loaded.value = true
++                    fromCache.value = false
+                     loadError.value = false
+-                } else if (e != null) {
+-                    if (!loaded.value) loadError.value = true
+-                    // إعادة المحاولة بتأخير متزايد (3 ث ثم 6 ثم 12 ... بحد أقصى دقيقة)
+-                    val wait = minOf(60_000L, 3_000L shl minOf(retryN, 5)); retryN++
+-                    kotlinx.coroutines.GlobalScope.launch { kotlinx.coroutines.delay(wait); startTitles() }
+-               staticFallback()   // فايرستور واقع (429) أو رجع فاضي: الكتالوج الساكن بدل شاشه فاضيه
++                    break
+                 }
++                // فشل أو مهلة: إعادة محاولة بتأخير متزايد (2 ث … 60 ث) لحد ما الكتالوج يوصل
++                n++
++                kotlinx.coroutines.delay(minOf(60_000L, 2_000L shl minOf(n, 5)))
+             }
+-    }
+-
+-    @Volatile private var staticTried = false
+-
+-    /** كتالوج ساكن من /cat — بيشتغل مرة واحدة لو الفايرستور مردش */
+-    fun staticFallback() {
+-        if (staticTried || loaded.value) return
+-        staticTried = true
+-        kotlinx.coroutines.GlobalScope.launch {
+-            val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
+-            if (l.isNotEmpty() && !loaded.value) {
+-                titles.value = l
+-                loaded.value = true
+-                loadError.value = false
+-                fromCache.value = true
++            // تحديث هادي كل 30 دقيقة: العناوين الجديدة تظهر من غير ما المستخدم يقفل الأبلكيشن
++            while (true) {
++                kotlinx.coroutines.delay(30 * 60_000L)
++                val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
++                if (l.isNotEmpty()) titles.value = mergeExtra(l)
+             }
+         }
+     }
+ 
++    private fun mergeExtra(l: List<Title>): List<Title> {
++        val ex = extra.values.filter { e2 -> l.none { it.id == e2.id } }
++        return if (ex.isEmpty()) l else l + ex
++    }
++
+     /** رقم العمل (qn) -> معرّف الوثيقة. للينك المرقّم: https://<host>/3 أو /3.jpg */
+     suspend fun byQn(n: Long): String? = try {
+-        db.collection("titles").whereEqualTo("qn", n).limit(1).get().await().documents.firstOrNull()?.id
++        // 169: رقم العمل من الكتالوج الساكن (المحمّل، وإلا الملف مباشرة)
++        (titles.value.firstOrNull { it.qn == n } ?: Cat.titles().firstOrNull { it.qn == n })?.id
+     } catch (_: Exception) { null }
+ 
+     // منشور قديم مش ضمن أول دفعة (يُستخدم لفتحه من QR)
+@@ -141,12 +136,7 @@ object Repo {
+                 if (titles.value.none { it.id == id }) titles.value = titles.value + t
+                 return@launch
+             }
+-            if (!isAdmin.value) return@launch
+-            db.collection("titles").document(id).get().addOnSuccessListener { d ->
+-                val x = d.toTitle() ?: return@addOnSuccessListener
+-                extra[id] = x
+-                if (titles.value.none { it.id == id }) titles.value = titles.value + x
+-            }
++            // 169: مفيش قراءة احتياطية من فايرستور — اللي مش في الكتالوج الساكن يبقى مش موجود
+         }
+     }
+ 
+@@ -188,24 +178,12 @@ object Repo {
+     }
+ 
+     fun episodes(titleId: String): Flow<List<Episode>> = callbackFlow {
+-        // الحلقات من /cat/e/<id>.json أولًا (سريع وبلا كوتة)، وفايرستور يحدّث بعدها لو رد
++        // 169: الحلقات من الملف الساكن /cat/e/<id>.json بس — مفيش فايرستور ومفيش انتظار
+         kotlinx.coroutines.GlobalScope.launch {
+             val l = try { Cat.episodes(titleId) } catch (_: Throwable) { emptyList() }
+             if (l.isNotEmpty()) trySend(l)
+         }
+-        val r = db.collection("titles").document(titleId).collection("episodes")
+-            .addSnapshotListener { s, e ->
+-                if (s != null) {
+-                    val l = s.documents.mapNotNull { it.toEpisode() }
+-                        .sortedWith(compareBy({ it.season }, { it.number }))
+-                    if (l.isNotEmpty()) trySend(l)
+-                    else kotlinx.coroutines.GlobalScope.launch { trySend(Cat.episodes(titleId)) }
+-                } else if (e != null) {
+-                    // فايرستور مردش (429/شبكة): الحلقات من الملف الساكن /cat/e/<id>.json
+-                    kotlinx.coroutines.GlobalScope.launch { trySend(Cat.episodes(titleId)) }
+-                }
+-            }
+-        awaitClose { r.remove() }
++        awaitClose { }
+     }
+ 
+     fun rows(col: String, order: String, max: Long): Flow<List<Pair<String, Map<String, Any?>>>> = callbackFlow {

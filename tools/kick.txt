@@ -1,0 +1,2 @@
+19:49:25
+176 (fix @Composable مكرر في Details.kt)

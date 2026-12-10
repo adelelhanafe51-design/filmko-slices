@@ -1,0 +1,135 @@
+From 50d3de0dadb3919097a6fe52835a171df895e097 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.local>
+Date: Mon, 7 Dec 2026 09:35:15 +0200
+Subject: [PATCH] mirror: GitLab as a mirror target (storage + backup only)
+
+- enc.yml / fetch.yml: mirror_push() handles gl:namespace/project entries by committing the encrypted file to the GitLab project through the API and recording the raw URL
+- publish_ext.sh: GitLab mirror files are kept (backup), GitHub mirror releases are still cleaned up
+---
+ .github/workflows/enc.yml   | 35 +++++++++++++++++++++++++++++------
+ .github/workflows/fetch.yml | 35 +++++++++++++++++++++++++++++------
+ tools/publish_ext.sh        |  2 ++
+ 3 files changed, 60 insertions(+), 12 deletions(-)
+
+diff --git a/.github/workflows/enc.yml b/.github/workflows/enc.yml
+index ed98f88..42b2e95 100644
+--- a/.github/workflows/enc.yml
++++ b/.github/workflows/enc.yml
+@@ -110,6 +110,33 @@ jobs:
+ 
+ 
+           # ---- مرايا: نفس الملفات المشفرة على أماكن تانية (فشل أي مرآة لا يوقف العملية) ----
++          # ---- مرآة واحدة: GitHub أو GitLab. GitLab مخزن ونسخة احتياطية بس — مفيش أي pipeline بيتشغل هناك ----
++          gl_enc() { printf '%s' "$1" | sed 's|/|%2F|g'; }
++          mirror_push() {
++            local mr="$1" mt="$2" f="$3" n="$4" tg="$5" api="https://gitlab.com/api/v4" proj pid br code
++            case "$mr" in
++              gl:*)
++                proj="${mr#gl:}"
++                pid=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$(gl_enc "$proj")" | jq -r '.id // empty' 2>/dev/null)
++                [ -n "$pid" ] || { echo "gitlab: $proj not reachable with this token"; return 1; }
++                br=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid" | jq -r '.default_branch // empty' 2>/dev/null)
++                [ -n "$br" ] || br=main
++                { printf '{"branch":"%s","encoding":"base64","commit_message":"filmko mirror %s","content":"' "$br" "$n"; base64 -w0 "$f"; printf '"}'; } > /tmp/gl-upload.json
++                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 600 -X POST -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")")
++                case "$code" in
++                  2*) ;;
++                  *) curl -s -o /dev/null --max-time 600 -X PUT -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")" || return 1 ;;
++                esac
++                echo "https://gitlab.com/$proj/-/raw/$br/flk/$n.flk"
++                ;;
++              *)
++                ( export GH_TOKEN="$mt"
++                  gh release view "$tg" -R "$mr" >/dev/null 2>&1 || gh release create "$tg" -R "$mr" -t "$tg" -n "mirror" >/dev/null 2>&1
++                  gh release upload "$tg" "$f" -R "$mr" --clobber >/dev/null 2>&1 ) || return 1
++                echo "https://github.com/$mr/releases/download/$tg/$n.flk"
++                ;;
++            esac
++          }
+           echo '{}' > "$ID.mirrors.json"
+           for f in ./*.flk; do
+             n="$(basename "$f" .flk)"
+@@ -117,12 +144,8 @@ jobs:
+             if [ -n "${MIRROR_REPOS:-}" ]; then
+               while IFS='=' read -r mr mt; do
+                 if [ -z "$mr" ] || [ -z "$mt" ]; then continue; fi
+-                if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi
+-                if ( export GH_TOKEN="$mt"
+-                     gh release view "$TAG" -R "$mr" >/dev/null 2>&1 || gh release create "$TAG" -R "$mr" -t "$TAG" -n "mirror" >/dev/null 2>&1
+-                     gh release upload "$TAG" "$f" -R "$mr" --clobber >/dev/null 2>&1 ); then
+-                  urls+=("https://github.com/$mr/releases/download/$TAG/$n.flk")
+-                fi
++                case "$mr" in gl:*) ;; *) if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi ;; esac
++                u=$(mirror_push "$mr" "$mt" "$f" "$n" "$TAG") && [ -n "$u" ] && urls+=("$u")
+               done <<< "$MIRROR_REPOS"
+             fi
+             if [ -n "${OBJ_BUCKET:-}" ] && [ -n "${OBJ_ENDPOINT:-}" ] && [ -n "${OBJ_KEY_ID:-}" ] && [ -n "${OBJ_SECRET:-}" ] && [ -n "${OBJ_PUBLIC_BASE:-}" ] && ! isfull s3; then
+diff --git a/.github/workflows/fetch.yml b/.github/workflows/fetch.yml
+index ce29272..4fc6f8e 100644
+--- a/.github/workflows/fetch.yml
++++ b/.github/workflows/fetch.yml
+@@ -720,6 +720,33 @@ jobs:
+ 
+ 
+           # ---- مرايا: نفس الملفات المشفرة على أماكن تانية (فشل أي مرآة لا يوقف العملية) ----
++          # ---- مرآة واحدة: GitHub أو GitLab. GitLab مخزن ونسخة احتياطية بس — مفيش أي pipeline بيتشغل هناك ----
++          gl_enc() { printf '%s' "$1" | sed 's|/|%2F|g'; }
++          mirror_push() {
++            local mr="$1" mt="$2" f="$3" n="$4" tg="$5" api="https://gitlab.com/api/v4" proj pid br code
++            case "$mr" in
++              gl:*)
++                proj="${mr#gl:}"
++                pid=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$(gl_enc "$proj")" | jq -r '.id // empty' 2>/dev/null)
++                [ -n "$pid" ] || { echo "gitlab: $proj not reachable with this token"; return 1; }
++                br=$(curl -s --max-time 60 -H "PRIVATE-TOKEN: $mt" "$api/projects/$pid" | jq -r '.default_branch // empty' 2>/dev/null)
++                [ -n "$br" ] || br=main
++                { printf '{"branch":"%s","encoding":"base64","commit_message":"filmko mirror %s","content":"' "$br" "$n"; base64 -w0 "$f"; printf '"}'; } > /tmp/gl-upload.json
++                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 600 -X POST -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")")
++                case "$code" in
++                  2*) ;;
++                  *) curl -s -o /dev/null --max-time 600 -X PUT -H "PRIVATE-TOKEN: $mt" -H 'Content-Type: application/json' --data-binary @/tmp/gl-upload.json "$api/projects/$pid/repository/files/$(gl_enc "flk/$n.flk")" || return 1 ;;
++                esac
++                echo "https://gitlab.com/$proj/-/raw/$br/flk/$n.flk"
++                ;;
++              *)
++                ( export GH_TOKEN="$mt"
++                  gh release view "$tg" -R "$mr" >/dev/null 2>&1 || gh release create "$tg" -R "$mr" -t "$tg" -n "mirror" >/dev/null 2>&1
++                  gh release upload "$tg" "$f" -R "$mr" --clobber >/dev/null 2>&1 ) || return 1
++                echo "https://github.com/$mr/releases/download/$tg/$n.flk"
++                ;;
++            esac
++          }
+           echo '{}' > "$ID.mirrors.json"
+           for f in ./*.flk; do
+             n="$(basename "$f" .flk)"
+@@ -727,12 +754,8 @@ jobs:
+             if [ -n "${MIRROR_REPOS:-}" ]; then
+               while IFS='=' read -r mr mt; do
+                 if [ -z "$mr" ] || [ -z "$mt" ]; then continue; fi
+-                if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi
+-                if ( export GH_TOKEN="$mt"
+-                     gh release view "$TAG" -R "$mr" >/dev/null 2>&1 || gh release create "$TAG" -R "$mr" -t "$TAG" -n "mirror" >/dev/null 2>&1
+-                     gh release upload "$TAG" "$f" -R "$mr" --clobber >/dev/null 2>&1 ); then
+-                  urls+=("https://github.com/$mr/releases/download/$TAG/$n.flk")
+-                fi
++                case "$mr" in gl:*) ;; *) if isfull "gh:$mr"; then echo "skip $mr (almost full)"; continue; fi ;; esac
++                u=$(mirror_push "$mr" "$mt" "$f" "$n" "$TAG") && [ -n "$u" ] && urls+=("$u")
+               done <<< "$MIRROR_REPOS"
+             fi
+             if [ -n "${OBJ_BUCKET:-}" ] && [ -n "${OBJ_ENDPOINT:-}" ] && [ -n "${OBJ_KEY_ID:-}" ] && [ -n "${OBJ_SECRET:-}" ] && [ -n "${OBJ_PUBLIC_BASE:-}" ] && ! isfull s3; then
+diff --git a/tools/publish_ext.sh b/tools/publish_ext.sh
+index 563bc1d..7701154 100644
+--- a/tools/publish_ext.sh
++++ b/tools/publish_ext.sh
+@@ -425,6 +425,8 @@ gh release delete "$TAG" -R "$REPO" -y --cleanup-tag || true
+ if [ -n "${MIRROR_REPOS:-}" ]; then
+   while IFS='=' read -r mr mt; do
+     [ -n "$mr" ] && [ -n "$mt" ] || continue
++    # مرايا GitLab بتفضل زي ما هي: دي النسخة الاحتياطية، مش مخزن مؤقت
++    case "$mr" in gl:*) echo "mirror $mr kept (gitlab backup)"; continue ;; esac
+     GH_TOKEN="$mt" gh release delete "$TAG" -R "$mr" -y --cleanup-tag >/dev/null 2>&1 || true
+     echo "mirror $mr cleaned"
+   done <<< "$MIRROR_REPOS"
+-- 
+2.34.1
+

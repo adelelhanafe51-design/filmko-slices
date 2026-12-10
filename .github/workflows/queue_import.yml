@@ -1,0 +1,40 @@
+name: queue import
+run-name: queue import
+on:
+  workflow_dispatch:
+    inputs:
+      links:
+        description: "one link per line, or <id><TAB><link>; drop the same text in tools/queue_import.txt to import from the repo"
+        required: false
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: queue-import-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  imp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: import the links that were supplied
+        env:
+          LINKS: ${{ inputs.links }}
+        run: |
+          if [ -f tools/queue_import.txt ]; then
+            echo "reading tools/queue_import.txt ($(grep -c . tools/queue_import.txt) line(s))"
+            printf '%s\n%s\n' "${LINKS:-}" "$(cat tools/queue_import.txt)" > /tmp/links.txt
+          else
+            printf '%s\n' "${LINKS:-}" > /tmp/links.txt
+          fi
+          LINKS="$(cat /tmp/links.txt)" python3 tools/queue_import.py
+      - name: commit the queue when it grew
+        run: |
+          git config user.name bot
+          git config user.email bot@users.noreply.github.com
+          git add tools/redo_queue.tsv
+          if git diff --cached --quiet; then echo "queue unchanged"; exit 0; fi
+          git commit -qm "queue import: links supplied by the app or the owner"
+          git pull --rebase -q || true
+          git push -q && echo "queue pushed"

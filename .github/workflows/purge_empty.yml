@@ -1,0 +1,60 @@
+name: purge empty
+run-name: purge empty leftovers ${{ inputs.dry && '(dry)' || '' }}
+# بيمسح الـ releases الفاضية (صفر assets) اللي هي حاويات مؤقتة بس: part-* / det-* / pg-* / m-*
+# مش بيمس أي release فيه ملف، ولا v-* ولا w-* ولا app-latest/moved/status/catadd/published_verified.
+# بيكتب state/purge_empty.json (سجل دائم في git) وبيرجع عدّاد لكل حساب.
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: list only, delete nothing
+        type: boolean
+        default: true
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: purge_empty-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_FLEET_ADMIN: ${{ secrets.GH_FLEET_ADMIN }}
+      GH_FLEET: ${{ secrets.GH_FLEET }}
+      FLEET_TOKEN_MOSTAFA: ${{ secrets.FLEET_TOKEN_MOSTAFA }}
+      FLEET_TOKEN_ADELEL: ${{ secrets.FLEET_TOKEN_ADELEL }}
+      FLEET_TOKEN_FLKRUN: ${{ secrets.FLEET_TOKEN_FLKRUN }}
+      GH_MAIN_TOKEN: ${{ secrets.SWEEP_TOKEN || github.token }}
+      MAIN_REPO: ${{ github.repository }}
+      DRY: ${{ inputs.dry && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: purge
+        run: |
+          set -u
+          FLEET_VERIFY=0 node tools/gh_fleet.mjs > /tmp/f.txt 2>/dev/null || true
+          printf '%s\n' "${GH_FLEET_ADMIN:-}" | grep -E '^[^/]+/[^|]+\|' >> /tmp/f.txt || true
+          printf '%s\n' "${GH_FLEET:-}" | grep -E '^[^/]+/[^|]+\|' >> /tmp/f.txt || true
+          # repos on the main account that the main token can reach
+          for r in "${MAIN_REPO}" "aaaaaaaaaaaaaana-tech/filmko-videos" "aaaaaaaaaaaaaana-tech/filmko-slices" "aaaaaaaaaaaaaana-tech/filmko-parts-mirror"; do
+            [ -n "${GH_MAIN_TOKEN:-}" ] && printf '%s|%s\n' "$r" "$GH_MAIN_TOKEN" >> /tmp/f.txt
+          done
+          sort -u /tmp/f.txt -o /tmp/f.txt
+          while IFS='|' read -r _ t; do [ -n "$t" ] && echo "::add-mask::$t"; done < /tmp/f.txt
+          echo "::add-mask::${GH_MAIN_TOKEN:-}"
+          wc -l < /tmp/f.txt
+          while IFS='|' read -r fr ft; do
+            [ -n "${ft:-}" ] || continue
+            uc=$(curl -s -o /tmp/u.json -w '%{http_code}' -H "Authorization: Bearer $ft" https://api.github.com/user)
+            rc=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ft" "https://api.github.com/repos/$fr/releases?per_page=1")
+            echo "diag $fr toklen=${#ft} user=$uc releases=$rc login=$(jq -r '.login // "-"' /tmp/u.json 2>/dev/null)"
+          done < /tmp/f.txt
+          python3 tools/purge_empty.py < /tmp/f.txt
+      - name: keep the log (permanent, in git)
+        if: ${{ !inputs.dry }}
+        run: |
+          git config user.name filmko; git config user.email f@f
+          git add state/purge_empty.json
+          git diff --cached --quiet || { git commit -qm "purge empty leftovers"; git pull -q --rebase origin main || true; git push -q origin HEAD:main; }

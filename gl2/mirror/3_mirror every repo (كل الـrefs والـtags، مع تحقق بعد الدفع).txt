@@ -1,0 +1,51 @@
+﻿2026-12-07T06:50:31.2094955Z ##[group]Run set -uo pipefail
+2026-12-07T06:50:31.2095672Z [36;1mset -uo pipefail[0m
+2026-12-07T06:50:31.2096203Z [36;1mecho "::add-mask::${GITLAB_TOKEN}"[0m
+2026-12-07T06:50:31.2096817Z [36;1mecho "::add-mask::${GH_MIRROR_TOKEN}"[0m
+2026-12-07T06:50:31.2097656Z [36;1m# الكود والحراس والتطبيق. مش هنا: تخزين الفيديو (filmko-videos*, filmko-parts-mirror, filmko-mirror)[0m
+2026-12-07T06:50:31.2098972Z [36;1m# ولا نسخ البيانات (filmko-backup* بحجم مئات الميجا) ولا one-keys (مفاتيح) ولا مستودعات التجارب zz-*/ci-ping-tmp.[0m
+2026-12-07T06:50:31.2100200Z [36;1mREPOS="${IN_REPOS:-filmko-jobs filmko-source filmko-pipeline filmko-guard one-worker filmko-ext-public filmko-slices}"[0m
+2026-12-07T06:50:31.2101414Z [36;1mbase="${GITLAB_BASE%/}/${GITLAB_NAMESPACE}"[0m
+2026-12-07T06:50:31.2102295Z [36;1m# التوكن بيدخل عن طريق credential helper: مش في الـURL ولا في الـargv ولا في رسالة خطأ[0m
+2026-12-07T06:50:31.2103391Z [36;1mcred() { printf '!f() { echo username=oauth2; echo ***; }; f' "$GITLAB_TOKEN"; }[0m
+2026-12-07T06:50:31.2104273Z [36;1mok=0; bad=0; missing=""[0m
+2026-12-07T06:50:31.2104799Z [36;1mfor r in $REPOS; do[0m
+2026-12-07T06:50:31.2105477Z [36;1m  w="/tmp/m/$r.git"; rm -rf "$w"; mkdir -p "$w"; git init -q --bare "$w"[0m
+2026-12-07T06:50:31.2106627Z [36;1m  if ! git -C "$w" fetch -q --prune "https://x-access-token:${GH_MIRROR_TOKEN}@github.com/${OWNER}/${r}.git" '+refs/*:refs/*' 2>/tmp/err.txt; then[0m
+2026-12-07T06:50:31.2108391Z [36;1m    echo "FAIL fetch $r: $(tail -1 /tmp/err.txt | sed "s/${GH_MIRROR_TOKEN}/***/g")"; bad=$((bad+1)); continue[0m
+2026-12-07T06:50:31.2109316Z [36;1m  fi[0m
+2026-12-07T06:50:31.2109750Z [36;1m  dst="$base/$r.git"[0m
+2026-12-07T06:50:31.2110765Z [36;1m  if ! GIT_TERMINAL_PROMPT=0 git -C "$w" -c credential.helper= -c "credential.helper=$(cred)" push -q --mirror "$dst" 2>/tmp/err2.txt; then[0m
+2026-12-07T06:50:31.2112172Z [36;1m    echo "FAIL push $r -> $dst: $(tail -1 /tmp/err2.txt | sed "s/${GITLAB_TOKEN}/***/g")"; bad=$((bad+1)); missing="$missing $r"; continue[0m
+2026-12-07T06:50:31.2113108Z [36;1m  fi[0m
+2026-12-07T06:50:31.2113865Z [36;1m  a=$(git -C "$w" rev-parse 'refs/heads/main' 2>/dev/null || git -C "$w" rev-parse 'HEAD' 2>/dev/null || echo "")[0m
+2026-12-07T06:50:31.2115211Z [36;1m  b=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c "credential.helper=$(cred)" ls-remote "$dst" refs/heads/main 2>/dev/null | cut -f1)[0m
+2026-12-07T06:50:31.2116361Z [36;1m  if [ -n "$b" ] && { [ -z "$a" ] || [ "${a:0:7}" = "${b:0:7}" ]; }; then[0m
+2026-12-07T06:50:31.2117082Z [36;1m    echo "OK $r -> $dst (main ${b:0:7})"; ok=$((ok+1))[0m
+2026-12-07T06:50:31.2117724Z [36;1m  else[0m
+2026-12-07T06:50:31.2118494Z [36;1m    echo "FAIL verify $r: github=${a:0:7} gitlab=${b:0:7}"; bad=$((bad+1))[0m
+2026-12-07T06:50:31.2119195Z [36;1m  fi[0m
+2026-12-07T06:50:31.2119625Z [36;1mdone[0m
+2026-12-07T06:50:31.2120089Z [36;1mecho "mirrored $ok, failed $bad"[0m
+2026-12-07T06:50:31.2120681Z [36;1mif [ -n "$missing" ]; then[0m
+2026-12-07T06:50:31.2121335Z [36;1m  echo "المشاريع دي لازم تتخلق فاضية في GitLab الأول (المستودع الهدف مش موجود):"[0m
+2026-12-07T06:50:31.2122065Z [36;1m  for r in $missing; do echo "  $base/$r"; done[0m
+2026-12-07T06:50:31.2122691Z [36;1mfi[0m
+2026-12-07T06:50:31.2123109Z [36;1m[ "$bad" -eq 0 ] || exit 1[0m
+2026-12-07T06:50:31.2141520Z shell: /usr/bin/bash -e {0}
+2026-12-07T06:50:31.2142242Z env:
+2026-12-07T06:50:31.2143046Z   GITLAB_TOKEN: ***
+2026-12-07T06:50:31.2143568Z   GITLAB_BASE: https://gitlab.com
+2026-12-07T06:50:31.2144113Z   GITLAB_NAMESPACE: filmko-group
+2026-12-07T06:50:31.2144768Z   GH_MIRROR_TOKEN: ***
+2026-12-07T06:50:31.2145320Z   OWNER: aaaaaaaaaaaaaana-tech
+2026-12-07T06:50:31.2145844Z   IN_REPOS: 
+2026-12-07T06:50:31.2146285Z ##[endgroup]
+2026-12-07T06:50:34.7380280Z OK filmko-jobs -> https://gitlab.com/filmko-group/filmko-jobs.git (main 59f0f84)
+2026-12-07T06:50:38.0466391Z OK filmko-source -> https://gitlab.com/filmko-group/filmko-source.git (main 4f146a2)
+2026-12-07T06:50:39.6013579Z OK filmko-pipeline -> https://gitlab.com/filmko-group/filmko-pipeline.git (main 8c12b49)
+2026-12-07T06:50:41.2344724Z OK filmko-guard -> https://gitlab.com/filmko-group/filmko-guard.git (main e89a6fd)
+2026-12-07T06:50:42.8139323Z OK one-worker -> https://gitlab.com/filmko-group/one-worker.git (main aff7d38)
+2026-12-07T06:50:44.3340118Z OK filmko-ext-public -> https://gitlab.com/filmko-group/filmko-ext-public.git (main 596da79)
+2026-12-07T06:50:45.9002530Z OK filmko-slices -> https://gitlab.com/filmko-group/filmko-slices.git (main 3e55c1a)
+2026-12-07T06:50:45.9005147Z mirrored 7, failed 0

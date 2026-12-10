@@ -1,0 +1,54 @@
+name: pilot
+run-name: pilot (prep pipeline on GitHub - the phone can stay closed)
+on:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "1 = print what it would do, write nothing"
+        required: false
+        default: ""
+      id:
+        description: "item id (ak...); leave empty for the Firestore queue mode"
+        required: false
+        default: ""
+      url:
+        description: "source url of the item"
+        required: false
+        default: ""
+      name:
+        description: "title name"
+        required: false
+        default: ""
+      type:
+        description: "movie | series"
+        required: false
+        default: "movie"
+      section:
+        description: "section key, e.g. ar_movie / en_movie"
+        required: false
+        default: ""
+      wait_min:
+        description: "how long to wait for the release before giving up"
+        required: false
+        default: "8"
+permissions:
+  contents: read
+concurrency:
+  group: pilot
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_PAT: ${{ secrets.GH_PAT }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      VIDLINK_REPO: aaaaaaaaaaaaaana-tech/filmko-mirror
+      PILOT_DRY: ${{ inputs.dry }}
+      PILOT_WAIT_MIN: ${{ inputs.wait_min }}
+      PILOT_ITEM: ${{ inputs.id != '' && format('{{"id":"{0}","src":"{1}","name":"{2}","type":"{3}","section":"{4}"}}', inputs.id, inputs.url, inputs.name, inputs.type, inputs.section) || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: run the pipeline once
+        run: python3 tools/pilot.py

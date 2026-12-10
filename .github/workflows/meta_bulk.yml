@@ -1,0 +1,50 @@
+name: meta bulk
+run-name: meta bulk - TMDb metadata for everything akwam collected (backlog + new)
+# كل اللي اتجمع من أكوام (tools/catalog_src.tsv) بيتعمله ميتاداتا TMDb مرة واحدة، ويتسجل في
+# tools/cat_meta_bulk.json. الدورة بتكمل من المكان اللي وقفت فيه، وبتعيد تشغيل نفسها لحد ما
+# الطابور يفضى، وبعد كده بتشتغل كل نص ساعة على الجديد بس. مفيش عينة ومفيش حاجة بتفضل مستنية.
+on:
+  workflow_dispatch:
+    inputs:
+      budget:
+        description: "seconds of work in this run"
+        required: false
+        default: "2400"
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: meta-bulk
+  cancel-in-progress: false
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: "22" }
+      - name: fill from TMDb (resumable, whole source)
+        run: node tools/meta_bulk_fill.mjs --budget ${{ inputs.budget || '2400' }}
+      - name: keep the map
+        run: |
+          set -u
+          git config user.name filmko; git config user.email f@f
+          git add tools/cat_meta_bulk.json
+          git diff --cached --quiet && { echo "map unchanged"; exit 0; }
+          git commit -qm "meta bulk: $(jq -r '.items|length' tools/cat_meta_bulk.json) items"
+          for i in 1 2 3; do
+            git pull -q --rebase origin main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+            git push -q origin HEAD:main && exit 0
+            sleep $((i * 4))
+          done
+          echo "push failed - map kept for the next run"
+      - name: continue straight away while anything is still queued
+        run: |
+          set -u
+          LEFT=$(node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync("tools/cat_meta_bulk.json","utf8"));const src=fs.readFileSync("tools/catalog_src.tsv","utf8").split("\n").slice(1).filter(Boolean);let l=0;for(const ln of src){const id=ln.split("\t")[0];if(!m.items[id])l++;}console.log(l)')
+          echo "remaining=$LEFT"
+          if [ "$LEFT" -gt 0 ]; then gh workflow run meta_bulk.yml -R "$GITHUB_REPOSITORY" --ref main -f budget=2400 && echo "queued the next slice"; fi

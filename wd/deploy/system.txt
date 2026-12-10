@@ -1,0 +1,8 @@
+2026-12-07T06:50:36.0540000Z Evaluating deploy.if
+2026-12-07T06:50:36.0540000Z Evaluating: success()
+2026-12-07T06:50:36.0540000Z Result: true
+2026-12-07T06:50:36.0570000Z Requested labels: ubuntu-latest
+2026-12-07T06:50:36.0570000Z Job defined at: aaaaaaaaaaaaaana-tech/filmko-jobs/.github/workflows/worker_deploy.yml@refs/heads/main
+2026-12-07T06:50:36.0570000Z Waiting for a runner to pick up this job...
+2026-12-07T06:50:36.2290000Z Job is about to start running on the hosted runner: GitHub Actions 1000008225
+2026-12-07T06:50:36.2290000Z Job is waiting for a hosted runner to come online.

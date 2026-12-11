@@ -1,0 +1,130 @@
+name: fleet fetch sync
+run-name: fleet fetch sync (fetch.yml -> home version)
+# One fetch.yml for every account. The home copy in SRC_REPO is the reference; this copies it into the
+# named repo under each fleet account (filmko-videos by default) with that account's own token, then
+# reads the file back through the API and compares the bytes. Tokens never leave the runner.
+# `restore` undoes a mistaken write: owner/repo@blobsha puts that exact blob back.
+on:
+  workflow_dispatch:
+    inputs:
+      owners:
+        description: "comma list of accounts (empty = every account in GH_FLEET)"
+        required: false
+        default: ""
+      repos:
+        description: "comma list of repo names under each account"
+        required: false
+        default: "filmko-videos"
+      restore:
+        description: "space list of owner/repo@blobsha to put back (runs first)"
+        required: false
+        default: ""
+      dry:
+        description: "true = report only, change nothing"
+        required: false
+        default: "false"
+      srcref:
+        description: "read the source fetch.yml at this ref instead of main (used to put an old version back)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_FLEET: ${{ secrets.GH_FLEET }}
+      GH_FLEET_ADMIN: ${{ secrets.GH_FLEET_ADMIN }}
+      SRC_REPO: aaaaaaaaaaaaaana-tech/filmko-videos
+      OWNERS: ${{ inputs.owners }}
+      REPOS: ${{ inputs.repos }}
+      RESTORE: ${{ inputs.restore }}
+      DRY: ${{ inputs.dry }}
+      SRCREF: ${{ inputs.srcref }}
+    steps:
+      - name: sync fetch.yml
+        run: |
+          set -u
+          API=https://api.github.com
+          REF="${SRCREF:-main}"
+          curl -sS --max-time 60 "https://raw.githubusercontent.com/$SRC_REPO/$REF/.github/workflows/fetch.yml" -o /tmp/home.yml
+          lines=$(grep -c '' /tmp/home.yml || true)
+          echo "home $SRC_REPO fetch.yml: $lines lines, sha256=$(sha256sum /tmp/home.yml | cut -d' ' -f1)"
+          if [ "$lines" -lt 200 ]; then echo "home file looks wrong ($lines lines) - stopping"; exit 1; fi
+          home_b64=$(base64 -w0 /tmp/home.yml)
+          printf '%s' "${GH_FLEET:-}" > /tmp/gf.txt
+          if [ ! -s /tmp/gf.txt ]; then echo "GH_FLEET is empty"; exit 1; fi
+
+          # --- 1) restores first (undo a wrong write): try every token that belongs to that account ---
+          for item in ${RESTORE:-}; do
+            [ -n "$item" ] || continue
+            rrepo="${item%@*}"; blob="${item#*@}"; owner="${rrepo%%/*}"
+            toks=$(while IFS='|' read -r fr2 ft2; do
+              ft2=$(printf '%s' "$ft2" | tr -d '\r\n ')
+              [ -n "$ft2" ] || continue
+              case "$fr2" in "$rrepo"|"$owner"/*|"$owner") printf '%s\n' "$ft2" ;; esac
+            done < /tmp/gf.txt | awk '!seen[$0]++')
+            if [ -z "$toks" ]; then echo "$rrepo: no fleet token for $owner — cannot restore"; continue; fi
+            curl -sS --max-time 60 "https://raw.githubusercontent.com/$rrepo/$blob/.github/workflows/fetch.yml" -o /tmp/old.yml
+            if [ ! -s /tmp/old.yml ] || [ "$(grep -c '' /tmp/old.yml || true)" -lt 50 ]; then echo "$rrepo: cannot read the old file at $blob"; continue; fi
+            old_b64=$(base64 -w0 /tmp/old.yml)
+            echo "$rrepo: old file is $(grep -c '' /tmp/old.yml) lines; $(printf '%s\n' "$toks" | grep -c '') token(s) to try"
+            if [ "$DRY" = "true" ]; then echo "$rrepo: dry run — would restore it"; continue; fi
+            done_ok=0
+            for tok in $toks; do
+              echo "::add-mask::$tok"
+              def=$(curl -sS -H "Authorization: Bearer $tok" "$API/repos/$rrepo" | jq -r '.default_branch // "main"')
+              cur_sha=$(curl -sS -H "Authorization: Bearer $tok" "$API/repos/$rrepo/contents/.github/workflows/fetch.yml?ref=$def" | jq -r '.sha // "none"')
+              body=$(jq -n --arg m "fetch.yml: restore the previous version (it was replaced by mistake)" --arg c "$old_b64" --arg b "$def" --arg s "$cur_sha" '{message:$m, content:$c, branch:$b, sha:$s}')
+              code=$(curl -sS -o /tmp/rput.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $tok" -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/json' -d "$body" "$API/repos/$rrepo/contents/.github/workflows/fetch.yml")
+              echo "$rrepo: RESTORE PUT $code $(jq -r '.message // ""' /tmp/rput.json 2>/dev/null | head -c 120)"
+              if [ "$code" = "200" ] || [ "$code" = "201" ]; then
+                back=$(curl -sS -H "Authorization: Bearer $tok" "$API/repos/$rrepo/contents/.github/workflows/fetch.yml?ref=$def")
+                printf '%s' "$back" | jq -r '.content // ""' | tr -d '\n' | base64 -d > /tmp/rback.yml 2>/dev/null || true
+                if cmp -s /tmp/old.yml /tmp/rback.yml; then echo "$rrepo: RESTORED and verified ($(grep -c '' /tmp/rback.yml) lines, blob $(printf '%s' "$back" | jq -r '.sha // ""'))"; else echo "$rrepo: PUT ok but the read-back differs"; fi
+                done_ok=1; break
+              fi
+            done
+            [ "$done_ok" = "1" ] || echo "$rrepo: every token was refused"
+          done
+
+          # --- 2) the sync itself ---
+          while IFS='|' read -r fr ft; do
+            [ -n "${ft:-}" ] || continue
+            ft=$(printf '%s' "$ft" | tr -d '\r\n ')
+            [ -n "$ft" ] || continue
+            echo "::add-mask::$ft"
+            owner="${fr%%/*}"
+            if [ -n "${OWNERS:-}" ]; then case ",$OWNERS," in *",$owner,"*) ;; *) continue ;; esac; fi
+            for rn in $(printf '%s' "${REPOS:-filmko-videos}" | tr ',' ' '); do
+              repo="$owner/$rn"
+              info=$(curl -sS -H "Authorization: Bearer $ft" "$API/repos/$repo")
+              if ! printf '%s' "$info" | jq -e '.id' >/dev/null 2>&1; then echo "$repo: cannot read the repo — $(printf '%s' "$info" | jq -r '.message // "no answer"' 2>/dev/null)"; continue; fi
+              push=$(printf '%s' "$info" | jq -r '.permissions.push // false')
+              def=$(printf '%s' "$info" | jq -r '.default_branch // "main"')
+              cur=$(curl -sS -H "Authorization: Bearer $ft" "$API/repos/$repo/contents/.github/workflows/fetch.yml?ref=$def")
+              cur_sha=$(printf '%s' "$cur" | jq -r '.sha // "none"')
+              printf '%s' "$cur" | jq -r '.content // ""' | tr -d '\n' | base64 -d > /tmp/cur.yml 2>/dev/null || true
+              if [ -s /tmp/cur.yml ] && cmp -s /tmp/home.yml /tmp/cur.yml; then
+                echo "$repo: already identical to home (blob $cur_sha) — nothing to do"; continue
+              fi
+              echo "$repo: differs — blob $cur_sha, $(grep -c '' /tmp/cur.yml || true) lines vs home $lines, push=$push"
+              if [ "$push" != "true" ]; then echo "$repo: NO WRITE on this repo — cannot update"; continue; fi
+              if [ "$DRY" = "true" ]; then echo "$repo: dry run — would replace it"; continue; fi
+              if [ "$cur_sha" = "none" ]; then
+                body=$(jq -n --arg m "fetch.yml: install the home version ($lines lines)" --arg c "$home_b64" --arg b "$def" '{message:$m, content:$c, branch:$b}')
+              else
+                body=$(jq -n --arg m "fetch.yml: sync to the home version ($lines lines) — no hand edits" --arg c "$home_b64" --arg b "$def" --arg s "$cur_sha" '{message:$m, content:$c, branch:$b, sha:$s}')
+              fi
+              code=$(curl -sS -o /tmp/put.json -w '%{http_code}' -X PUT -H "Authorization: Bearer $ft" -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/json' -d "$body" "$API/repos/$repo/contents/.github/workflows/fetch.yml")
+              echo "$repo: PUT $code new blob=$(jq -r '.content.sha // ""' /tmp/put.json 2>/dev/null)"
+              back=$(curl -sS -H "Authorization: Bearer $ft" "$API/repos/$repo/contents/.github/workflows/fetch.yml?ref=$def")
+              printf '%s' "$back" | jq -r '.content // ""' | tr -d '\n' | base64 -d > /tmp/back.yml 2>/dev/null || true
+              if cmp -s /tmp/home.yml /tmp/back.yml; then
+                echo "$repo: VERIFIED — the file on the remote is byte-for-byte the home version (blob $(printf '%s' "$back" | jq -r '.sha // ""'), pjstatus $(grep -c 'pjstatus' /tmp/back.yml || true) lines)"
+              else
+                echo "$repo: NOT VERIFIED — the read-back does not match home"
+              fi
+            done
+          done < /tmp/gf.txt

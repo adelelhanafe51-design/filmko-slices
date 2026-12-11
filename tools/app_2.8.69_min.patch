@@ -1,0 +1,156 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a87a440..5a76a75 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -18,8 +18,8 @@ android {
+         applicationId = "com.filmko.app"
+         minSdk = 23
+         targetSdk = 34
+-        versionCode = 153
+-        versionName = "2.8.68"
++        versionCode = 154
++        versionName = "2.8.69"
+         // مفتاح الختم من ملف خارج الريبو (غير موجود = فاضي، والقراءة العادية تفضل شغالة)
+         val sealFile = System.getenv("SEAL_KEY_FILE")?.let { File(it) }
+         val sealKey = if (sealFile != null && sealFile.exists()) sealFile.readText().trim() else ""
+diff --git a/app/src/main/java/com/filmko/app/FlkCrypto.kt b/app/src/main/java/com/filmko/app/FlkCrypto.kt
+index 5bb4ffb..550baa8 100644
+--- a/app/src/main/java/com/filmko/app/FlkCrypto.kt
++++ b/app/src/main/java/com/filmko/app/FlkCrypto.kt
+@@ -77,7 +77,8 @@ object Flk {
+ 
+     fun mirrors(id: String, name: String): List<String> {
+         val d = GhStore.doc("vmirrors/$id")
+-        val l = d.get(name.replace(Regex("[^A-Za-z0-9]"), "_")) as? List<*> ?: return emptyList()
++        val key = name.replace(Regex("[^A-Za-z0-9]"), "_")
++        val l = (d.get(key) ?: try { Static.mirrorsDoc(id)?.get(key) } catch (_: Throwable) { null }) as? List<*> ?: return emptyList()
+         return l.mapNotNull { (it as? String)?.let(::direct)?.takeIf { u -> u.isNotBlank() } }
+     }
+ 
+@@ -99,14 +100,14 @@ object Flk {
+     fun keySync(id: String): ByteArray? {
+         keys[id]?.let { return it }
+         return try {
+-            val snap = Tasks.await(Repo.db.collection("vkeys").document(id).get(), 20, TimeUnit.SECONDS)
++            val snap = Tasks.await(Repo.db.collection("vkeys").document(id).get(), 12, TimeUnit.SECONDS)
+             val k = snap.getString("k")?.let { Base64.decode(it, Base64.NO_WRAP) }
+             if (k != null && k.size == 32) {
+                 keys[id] = k
+                 k
+-            } else null
++            } else staticKey(id)
+         } catch (e: Exception) {
+-            null
++            staticKey(id)
+         }
+     }
+ 
+@@ -116,6 +117,12 @@ object Flk {
+         return m.doFinal(s.toByteArray(Charsets.UTF_8))
+     }
+ 
++    /** المفتاح من الكتالوج الاحتياطي لما Firestore مش متاح */
++    private fun staticKey(id: String): ByteArray? = try {
++        val k = (Static.keyDoc(id)?.get("k") as? String)?.let { Base64.decode(it, Base64.NO_WRAP) }
++        if (k != null && k.size == 32) { keys[id] = k; k } else null
++    } catch (_: Throwable) { null }
++
+     // شفرة جاهزة لفك الملف ابتداءً من موضع pos (بدون قراءة اللي قبله)
+     fun cipherAt(master: ByteArray, name: String, pos: Long): Cipher {
+         val fk = hmac(master, "k|$name")
+diff --git a/app/src/main/java/com/filmko/app/GhStore.kt b/app/src/main/java/com/filmko/app/GhStore.kt
+index d15aecc..b9efcfe 100644
+--- a/app/src/main/java/com/filmko/app/GhStore.kt
++++ b/app/src/main/java/com/filmko/app/GhStore.kt
+@@ -31,6 +31,9 @@ object GhStore {
+     private val watches = ConcurrentHashMap<String, ListenerRegistration>()
+     private const val STALE_MS = 15_000L
+ 
++    /** مستندات ما بتتغيرش كل ثانية (مرايا، عناوين، إعداد) تتجدد كل 5 دقايق بدل 15 ثانية: توفير قراءات Firestore */
++    private fun staleFor(path: String): Long = if (path.startsWith("vmirrors/") || path.startsWith("titles/") || path.startsWith("config/")) 300_000L else STALE_MS
++
+     @Volatile var lastErr: String = ""
+     @Volatile var lastError: String = ""
+     @Volatile var lastSync: Long = 0L
+@@ -42,7 +45,7 @@ object GhStore {
+     /** قراءة متزامنة من الكاش. لو المستند قديم أو جديد، بيتجدد من Firestore في الخلفية. */
+     fun doc(path: String): GhDoc {
+         val now = System.currentTimeMillis()
+-        if (now - (fetchedAt[path] ?: 0L) > STALE_MS) refresh(path)
++        if (now - (fetchedAt[path] ?: 0L) > staleFor(path)) refresh(path)
+         return GhDoc(path.substringAfterLast('/'), cache[path])
+     }
+ 
+diff --git a/app/src/main/java/com/filmko/app/Static.kt b/app/src/main/java/com/filmko/app/Static.kt
+new file mode 100644
+index 0000000..fce65be
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/Static.kt
+@@ -0,0 +1,67 @@
++package com.filmko.app
++
++import org.json.JSONObject
++import java.io.File
++import java.net.HttpURLConnection
++import java.net.URL
++import java.util.concurrent.ConcurrentHashMap
++
++/**
++ * الكتالوج الثابت (احتياطي): ملفات JSON على Firebase Hosting (/cat/) بتتولّد على السيرفر بعد كل نشر.
++ * التطبيق بيقرا منها بس لما Firestore يرجّع خطأ أو ما يردّش (حصة خلصت، شبكة، خدمة واقفة)،
++ * وبيرجع لـFirestore أول ما يشتغل. مفيش حاجة بتتكتب هنا، وبتتخزن على الجهاز عشان تفضل شغالة بدون نت.
++ */
++object Static {
++    private val BASES = listOf("https://filmko-main.web.app/cat/", "https://filmko-main.firebaseapp.com/cat/")
++    private val mem = ConcurrentHashMap<String, Pair<Long, JSONObject>>()
++
++    private fun dir(): File? = try { File(Repo.appCtx.filesDir, "cat").also { it.mkdirs() } } catch (_: Throwable) { null }
++
++    private fun fetch(name: String): String? {
++        for (b in BASES) {
++            try {
++                val c = URL(b + name).openConnection() as HttpURLConnection
++                c.connectTimeout = 7000; c.readTimeout = 12000
++                c.setRequestProperty("Accept-Encoding", "gzip")
++                if (c.responseCode == 200) {
++                    val raw = c.inputStream.let { if (c.contentEncoding.equals("gzip", true)) java.util.zip.GZIPInputStream(it) else it }
++                    val t = raw.bufferedReader().use { it.readText() }
++                    if (t.startsWith("{")) return t
++                }
++            } catch (_: Throwable) { }
++        }
++        return null
++    }
++
++    /** ملف من الكتالوج: الأحدث من الاستضافة (لو متاحة) وإلا آخر نسخة محفوظة على الجهاز */
++    fun json(name: String, maxAgeMs: Long = 120_000L): JSONObject? {
++        val now = System.currentTimeMillis()
++        mem[name]?.let { if (now - it.first < maxAgeMs) return it.second }
++        val f = dir()?.let { File(it, name.replace('/', '_')) }
++        val t = fetch(name)
++        if (t != null) {
++            try { f?.writeText(t) } catch (_: Throwable) { }
++            return try { JSONObject(t).also { mem[name] = now to it } } catch (_: Throwable) { null }
++        }
++        mem[name]?.let { return it.second }
++        return try { if (f != null && f.exists()) JSONObject(f.readText()).also { mem[name] = now - maxAgeMs + 30_000L to it } else null } catch (_: Throwable) { null }
++    }
++
++    fun toMap(o: JSONObject): Map<String, Any?> {
++        val m = HashMap<String, Any?>()
++        for (k in o.keys()) m[k] = conv(o.opt(k))
++        return m
++    }
++
++    private fun conv(v: Any?): Any? = when (v) {
++        null, JSONObject.NULL -> null
++        is JSONObject -> toMap(v)
++        is org.json.JSONArray -> (0 until v.length()).map { conv(v.opt(it)) }
++        is Int -> v.toLong()
++        else -> v
++    }
++
++    /** وثيقة vmirrors/<id> أو vkeys/<id> من الكتالوج */
++    fun mirrorsDoc(id: String): Map<String, Any?>? = json("k/$id.json", 600_000L)?.optJSONObject("vm")?.let { toMap(it) }
++    fun keyDoc(id: String): Map<String, Any?>? = json("k/$id.json", 600_000L)?.optJSONObject("vk")?.let { toMap(it) }
++}

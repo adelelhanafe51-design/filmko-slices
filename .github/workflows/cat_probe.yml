@@ -1,0 +1,18 @@
+name: cat probe
+run-name: cat probe ${{ inputs.ids }}
+on:
+  workflow_dispatch:
+    inputs:
+      ids: { description: "title ids (comma)", required: true, default: "ak63b951d04d,ak53fc7a400b" }
+permissions:
+  contents: read
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/cat_probe.mjs
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          PROBE_IDS: ${{ inputs.ids }}

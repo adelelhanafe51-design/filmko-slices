@@ -1,0 +1,60 @@
+name: batch-probe
+run-name: batch-probe par=${{ inputs.par }}
+# Measurement only: does one runner handle N items at once (download + remux copy) instead of one item per runner?
+# Nothing here publishes or touches the catalog. It prints per-item and total wall time.
+on:
+  workflow_dispatch:
+    inputs:
+      items:
+        description: one item per line, "id<TAB>url" or just url
+        required: true
+      par:
+        description: how many items at once
+        required: false
+        default: "5"
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - name: parallel download + remux
+        shell: bash
+        env:
+          ITEMS: ${{ inputs.items }}
+          PAR: ${{ inputs.par }}
+        run: |
+          set +e +o pipefail
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq ffmpeg aria2 >/dev/null
+          mkdir -p work
+          printf '%s\n' "$ITEMS" | sed '/^[[:space:]]*$/d' > work/items.tsv
+          echo "items: $(wc -l < work/items.tsv)  par: $PAR"
+          . tools/dl.sh
+          worker() {
+            local id="$1" url="$2" s0 s1 d0 d1 f dur sz
+            mkdir -p "work/$id"
+            s0=$(date +%s)
+            if ! dl_get_video "work/$id/src.bin" "https://akwam.ss/" "$url"; then echo "RESULT $id FAIL download"; return 1; fi
+            d0=$(date +%s)
+            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "work/$id/src.bin" | head -n1 | cut -d. -f1)
+            ffmpeg -nostdin -loglevel error -y -i "work/$id/src.bin" -map 0:v:0 -map 0:a:0? -sn -c:v copy -c:a aac -b:a 128k -movflags +faststart "work/$id/top.mp4" || { echo "RESULT $id FAIL remux"; return 1; }
+            d1=$(date +%s)
+            sz=$(stat -c %s "work/$id/top.mp4")
+            echo "RESULT $id ok dl=$((d0-s0))s remux=$((d1-d0))s total=$((d1-s0))s dur=${dur}s bytes=$sz"
+            rm -rf "work/$id"
+          }
+          t0=$(date +%s)
+          running=0
+          while IFS=$'\t' read -r a b; do
+            id="${a:-item}"; url="${b:-$a}"
+            case "$id" in http*) url="$id"; id="item$RANDOM" ;; esac
+            worker "$id" "$url" &
+            running=$((running+1))
+            if [ "$running" -ge "${PAR:-5}" ]; then wait -n; running=$((running-1)); fi
+          done < work/items.tsv
+          wait || true
+          t1=$(date +%s)
+          echo "TOTAL_WALL=$((t1-t0))s items=$(wc -l < work/items.tsv) par=$PAR"

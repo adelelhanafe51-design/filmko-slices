@@ -1,0 +1,40 @@
+{
+ "at": "2026-12-11T18:45:19.076637+00:00",
+ "v30": 0,
+ "v60": 0,
+ "rate_per_hour": 0,
+ "stalled": true,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [],
+ "queued_cancelled": [],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 4,
+   "queued": 26,
+   "pending": 1,
+   "oldest": {
+    "run": 48849759749,
+    "name": "catalog add (static, no Firestore) deploy=true selftest=false",
+    "age": 5
+   }
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 2,
+   "queued": 34,
+   "pending": 0,
+   "oldest": {
+    "run": 48846777147,
+    "name": "fetch ak4813782648",
+    "age": 21
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 0,
+   "pending": 0,
+   "oldest": null
+  }
+ }
+}

@@ -1,0 +1,177 @@
+# dual-mirror: give every published file a second, independent host.
+# Reads state/dual_mirror_batch.tsv (name <TAB> source_ref <TAB> target) and, for each row that is not
+# already on its target, copies the encrypted file there and appends the new URL to Firestore
+# vmirrors/<item> with an arrayUnion transform, so the app's existing failover picks it up with no app change.
+# Idempotent: a file already present on the target is skipped, so re-running continues where it stopped.
+name: dual-mirror
+run-name: dual-mirror ${{ inputs.target }} limit=${{ inputs.limit }}
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "which target to fill: obj | gh | any"
+        required: false
+        default: "any"
+      limit:
+        description: "max files this run"
+        required: false
+        default: "6"
+      only:
+        description: "optional comma list of names to force"
+        required: false
+        default: ""
+  # a push that touches this file also starts a run, so batches can be queued without the REST API
+  push:
+    paths:
+      - state/dual_mirror_trigger.txt
+permissions:
+  contents: write
+concurrency:
+  group: dual-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+      WORKER: https://filmko-cron.maser0000000.workers.dev
+      WEB_KEY: AIzaSyDlEh6-H-kMIFcMGPmw-KTml1LMVAy1-FU
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      OBJ_ENDPOINT: ${{ secrets.OBJ_ENDPOINT }}
+      OBJ_BUCKET: ${{ secrets.OBJ_BUCKET }}
+      OBJ_KEY_ID: ${{ secrets.OBJ_KEY_ID }}
+      OBJ_SECRET: ${{ secrets.OBJ_SECRET }}
+      OBJ_PUBLIC_BASE: ${{ secrets.OBJ_PUBLIC_BASE }}
+      MIRROR_REPO: aaaaaaaaaaaaaana-tech/filmko-mirror
+      TARGET: ${{ inputs.target }}
+      LIMIT: ${{ inputs.limit }}
+      ONLY: ${{ inputs.only }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: read trigger file
+        if: ${{ github.event_name == 'push' }}
+        run: |
+          f=state/dual_mirror_trigger.txt
+          [ -s "$f" ] || exit 0
+          for k in target limit only; do
+            v=$(grep -m1 "^$k=" "$f" | cut -d= -f2- || true)
+            [ -n "${v:-}" ] && echo "${k^^}=$v" >> "$GITHUB_ENV"
+          done
+          echo "trigger file read"
+      - name: copy missing second copies
+        run: |
+          set -u
+          exec > >(tee /tmp/dm.log) 2>&1
+          echo "target=$TARGET limit=$LIMIT"
+          [ -s state/dual_mirror_batch.tsv ] || { echo "no batch file"; exit 1; }
+          TOK=$(curl -s -X POST -H 'content-type: application/json' \
+                -d '{"returnSecureToken":true}' \
+                "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$WEB_KEY" | jq -r '.idToken // empty')
+          [ -n "$TOK" ] || { echo "no anon token"; exit 1; }
+          # access token for Firestore (service account -> JWT -> OAuth)
+          FSTOK=$(node -e '
+            const c=require("crypto"),sa=JSON.parse(process.env.FIREBASE_SA||"{}");
+            if(!sa.private_key){process.exit(0)}
+            const b=x=>Buffer.from(x).toString("base64url");
+            const now=Math.floor(Date.now()/1000);
+            const h=b(JSON.stringify({alg:"RS256",typ:"JWT"}));
+            const p=b(JSON.stringify({iss:sa.client_email,scope:"https://www.googleapis.com/auth/datastore",aud:"https://oauth2.googleapis.com/token",iat:now,exp:now+3600}));
+            const s=c.createSign("RSA-SHA256");s.update(h+"."+p);
+            const j=h+"."+p+"."+s.sign(sa.private_key).toString("base64url");
+            fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},
+              body:new URLSearchParams({grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer",assertion:j})})
+              .then(r=>r.json()).then(x=>process.stdout.write(x.access_token||""));
+          ')
+          if [ -n "$FSTOK" ]; then echo "firestore token ok"; else echo "firestore token MISSING"; fi
+          done_n=0; ok=0; skip=0; fail=0
+          while IFS=$'\t' read -r name src tgt; do
+            [ -n "${name:-}" ] || continue
+            case "$name" in \#*) continue;; esac
+            if [ -n "$ONLY" ] && ! echo ",$ONLY," | grep -q ",$name,"; then continue; fi
+            if [ "$TARGET" != "any" ] && [ "$tgt" != "$TARGET" ]; then continue; fi
+            [ "$done_n" -lt "$LIMIT" ] || break
+            item="${name%-*}"
+            field=$(printf '%s' "$name" | sed 's/[^A-Za-z0-9]/_/g')
+            url=""
+            if [ "$tgt" = "obj" ]; then
+              if [ -z "${OBJ_BUCKET:-}" ] || [ -z "${OBJ_ENDPOINT:-}" ]; then echo "$name: obj not configured"; fail=$((fail+1)); continue; fi
+              if AWS_ACCESS_KEY_ID="$OBJ_KEY_ID" AWS_SECRET_ACCESS_KEY="$OBJ_SECRET" AWS_DEFAULT_REGION=auto \
+                 aws s3 ls "s3://$OBJ_BUCKET/flk/$name.flk" --endpoint-url "$OBJ_ENDPOINT" 2>/dev/null | grep -q "$name.flk"; then
+                echo "$name: already on obj"; skip=$((skip+1)); done_n=$((done_n+1)); continue
+              fi
+            else
+              if gh release view "v-$item" -R "$MIRROR_REPO" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$name.flk"; then
+                echo "$name: already on gh"; skip=$((skip+1)); done_n=$((done_n+1)); continue
+              fi
+            fi
+            f="/tmp/$name.flk"
+            case "$src" in
+              tg://*)
+                enc=$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$src")
+                # whole file, chunked so each request stays inside the worker limit
+                : > "$f"
+                pos=0; total=-1
+                while : ; do
+                  end=$((pos + 134217728 - 1))
+                  code=$(curl -s -o /tmp/chunk.bin -w '%{http_code}' -H "Range: bytes=$pos-$end" \
+                        "$WORKER/s?ref=$enc&t=$TOK" || echo 000)
+                  [ "$code" = "200" ] || [ "$code" = "206" ] || { echo "$name: chunk $pos -> $code"; break; }
+                  sz=$(wc -c < /tmp/chunk.bin)
+                  [ "$sz" -gt 0 ] || break
+                  cat /tmp/chunk.bin >> "$f"; pos=$((pos + sz))
+                  cr=$(curl -s -o /dev/null -D - -H "Range: bytes=0-0" "$WORKER/s?ref=$enc&t=$TOK" | tr -d '\r' | awk -F'/' '/content-range/{print $2}')
+                  [ -n "${cr:-}" ] && total="$cr"
+                  [ "$total" -gt 0 ] && [ "$pos" -ge "$total" ] && break
+                done
+                ;;
+              http*)
+                curl -sL --max-time 900 -o "$f" "$src" || true
+                ;;
+              *) echo "$name: unknown source scheme"; fail=$((fail+1)); continue;;
+            esac
+            sz=$(wc -c < "$f" 2>/dev/null || echo 0)
+            if [ "${sz:-0}" -lt 1024 ]; then echo "$name: download too small ($sz)"; fail=$((fail+1)); rm -f "$f"; continue; fi
+            if [ "$tgt" = "obj" ]; then
+              if AWS_ACCESS_KEY_ID="$OBJ_KEY_ID" AWS_SECRET_ACCESS_KEY="$OBJ_SECRET" AWS_DEFAULT_REGION=auto \
+                 aws s3 cp "$f" "s3://$OBJ_BUCKET/flk/$name.flk" --endpoint-url "$OBJ_ENDPOINT" >/dev/null 2>&1; then
+                url="${OBJ_PUBLIC_BASE%/}/flk/$name.flk"
+              else echo "$name: obj upload failed"; fail=$((fail+1)); rm -f "$f"; continue; fi
+            else
+              gh release view "v-$item" -R "$MIRROR_REPO" >/dev/null 2>&1 || gh release create "v-$item" -R "$MIRROR_REPO" -t "v-$item" -n "mirror" >/dev/null 2>&1 || true
+              if gh release upload "v-$item" "$f" -R "$MIRROR_REPO" --clobber >/dev/null 2>&1; then
+                url="https://github.com/$MIRROR_REPO/releases/download/v-$item/$name.flk"
+              else echo "$name: gh upload failed"; fail=$((fail+1)); rm -f "$f"; continue; fi
+            fi
+            # prove the new copy serves bytes before advertising it
+            got=$(curl -s -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-0' "$url" || echo 000)
+            case "$got" in 200|206) ;; *) echo "$name: new url not serving ($got) -> not advertised"; fail=$((fail+1)); rm -f "$f"; continue;; esac
+            if [ -n "$FSTOK" ]; then
+              body=$(node -e '
+                const [item,field,url]=process.argv.slice(1);
+                process.stdout.write(JSON.stringify({writes:[{transform:{
+                  document:`projects/filmko-main/databases/(default)/documents/vmirrors/${item}`,
+                  fieldTransforms:[{fieldPath:field,appendMissingElements:{values:[{stringValue:url}]}}]}}]}));
+              ' "$item" "$field" "$url")
+              fc=$(curl -s -o /tmp/fs.json -w '%{http_code}' -X POST \
+                   -H "Authorization: Bearer $FSTOK" -H 'content-type: application/json' \
+                   -d "$body" "https://firestore.googleapis.com/v1/projects/filmko-main/databases/(default)/documents:commit")
+              case "$fc" in 2*) echo "$name: $tgt ok + vmirrors appended ($(wc -c < "$f") bytes)"; ok=$((ok+1));; *) echo "$name: $tgt ok but vmirrors write $fc"; fail=$((fail+1));; esac
+            else
+              echo "$name: $tgt ok but no firestore token"; fail=$((fail+1))
+            fi
+            rm -f "$f"; done_n=$((done_n+1))
+          done < state/dual_mirror_batch.tsv
+          echo "SUMMARY ok=$ok skip=$skip fail=$fail processed=$done_n"
+      - name: publish run log
+        if: always()
+        run: |
+          set -u
+          git checkout -B main origin/main -q 2>/dev/null || git checkout -B main -q
+          { echo "run $(date -u +%FT%TZ) event=${{ github.event_name }} target=${TARGET:-?} limit=${LIMIT:-?}"; tail -n 400 /tmp/dm.log 2>/dev/null || echo "(no log)"; } > state/dual_mirror_last.txt
+          git config user.name agent; git config user.email agent@local
+          git add state/dual_mirror_last.txt
+          git commit -q -m "dual-mirror: last run log" || exit 0
+          for i in 1 2 3 4 5 6; do
+            git pull -q --rebase origin main && git push -q origin HEAD:main && break || sleep 6
+          done

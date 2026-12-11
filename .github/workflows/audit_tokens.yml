@@ -1,0 +1,74 @@
+name: token audit
+run-name: token audit (gitlab + telegram, real calls, no token values)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GL: ${{ secrets.GITLAB_TOKEN }}
+      T1: ${{ secrets.TG_BOT_TOKEN }}
+      T2: ${{ secrets.TG_BOT_TOKEN_2 }}
+      T3: ${{ secrets.TG_BOT_TOKEN_3 }}
+      CHAT: ${{ secrets.TG_CHAT_ID }}
+    steps:
+      - name: gitlab - who is the token, and can it really write
+        run: |
+          set -u
+          if [ -z "${GL:-}" ]; then echo "GITLAB: token EMPTY in this repo"; exit 0; fi
+          u=$(curl -s --max-time 20 -H "PRIVATE-TOKEN: $GL" "https://gitlab.com/api/v4/user")
+          echo "GITLAB user: $(echo "$u" | jq -r '.username // "ERR " + (.message // "?")')"
+          echo "GITLAB scopes: $(curl -s -o /dev/null -D - --max-time 20 -H "PRIVATE-TOKEN: $GL" "https://gitlab.com/api/v4/user" | grep -i '^x-oauth-scopes' | tr -d '\r')"
+          list=$(curl -s --max-time 30 -H "PRIVATE-TOKEN: $GL" "https://gitlab.com/api/v4/projects?membership=true&per_page=30&order_by=last_activity_at")
+          echo "GITLAB projects (membership):"
+          echo "$list" | jq -r '.[]? | "  \(.path_with_namespace)  access=\(.permissions.project_access.access_level // .permissions.group_access.access_level // "?") default=\(.default_branch // "-")"'
+          pid=$(echo "$list" | jq -r '[.[]? | select(.path_with_namespace|test("filmko"))][0].id // empty')
+          if [ -z "$pid" ]; then echo "GITLAB: no filmko project visible to this token"; exit 0; fi
+          br=$(echo "$list" | jq -r --argjson p "$pid" '[.[]?|select(.id==$p)][0].default_branch // "main"')
+          path=".probe-$(date +%s).txt"
+          code=$(curl -s -o /tmp/gl.json -w '%{http_code}' --max-time 30 -X POST -H "PRIVATE-TOKEN: $GL" \
+            "https://gitlab.com/api/v4/projects/$pid/repository/files/$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$path")" \
+            --data-urlencode "branch=$br" --data-urlencode "content=ok" --data-urlencode "commit_message=probe")
+          echo "GITLAB write test project=$pid branch=$br http=$code $(head -c 200 /tmp/gl.json)"
+          if [ "$code" = "201" ]; then
+            d=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X DELETE -H "PRIVATE-TOKEN: $GL" \
+              "https://gitlab.com/api/v4/projects/$pid/repository/files/$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$path")?branch=$br&commit_message=cleanup")
+            echo "GITLAB probe deleted http=$d"
+          fi
+      - name: gitlab - write test on the exact mirror projects
+        run: |
+          set -u
+          [ -n "${GL:-}" ] || exit 0
+          enc() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
+          for proj in filmko-group/filmko-backup filmko-group/filmko-pipeline maser0000000/filmko-mirror; do
+            pid=$(enc "$proj")
+            br=$(curl -s --max-time 20 -H "PRIVATE-TOKEN: $GL" "https://gitlab.com/api/v4/projects/$pid" | jq -r '.default_branch // "main"')
+            f=".probe-$(date +%s)-$RANDOM.txt"
+            code=$(curl -s -o /tmp/w.json -w '%{http_code}' --max-time 25 -X POST -H "PRIVATE-TOKEN: $GL"               "https://gitlab.com/api/v4/projects/$pid/repository/files/$(enc "$f")"               --data-urlencode "branch=$br" --data-urlencode "content=ok" --data-urlencode "commit_message=probe")
+            echo "$proj branch=$br write http=$code $(head -c 120 /tmp/w.json | tr -d '\n')"
+            [ "$code" = "201" ] && echo "$proj cleanup http=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 -X DELETE -H "PRIVATE-TOKEN: $GL" "https://gitlab.com/api/v4/projects/$pid/repository/files/$(enc "$f")?branch=$br&commit_message=cleanup")"
+          done
+      - name: telegram - getMe, the channel, and whether each bot can post
+        run: |
+          set -u
+          echo "channel id in secrets: ${CHAT:+present}${CHAT:-MISSING}"
+          probe() {
+            tok="${1:-}"; label="$2"
+            if [ -z "$tok" ]; then echo "$label: EMPTY"; return 0; fi
+            me=$(curl -s --max-time 25 "https://api.telegram.org/bot$tok/getMe" || echo "{}")
+            ok=$(echo "$me" | jq -r '.ok')
+            if [ "$ok" != "true" ]; then echo "$label: DEAD -> $(echo "$me" | jq -r '.description // "?"')"; return 0; fi
+            uid=$(echo "$me" | jq -r '.result.id'); uname=$(echo "$me" | jq -r '.result.username')
+            echo "$label: alive @$uname (id $uid)"
+            [ -n "${CHAT:-}" ] || { echo "   channel: TG_CHAT_ID not set, cannot test posting"; return 0; }
+            ch=$(curl -s --max-time 25 "https://api.telegram.org/bot$tok/getChat?chat_id=$CHAT" || echo "{\"ok\":false,\"description\":\"curl timeout\"}")
+            echo "   getChat: $(echo "$ch" | jq -r 'if .ok then (.result.title // .result.username // "?") + " type=" + .result.type else "ERR " + (.description // "?") end' 2>/dev/null || echo "unparsable")"
+            cm=$(curl -s --max-time 25 "https://api.telegram.org/bot$tok/getChatMember?chat_id=$CHAT&user_id=$uid" || echo "{\"ok\":false,\"description\":\"curl timeout\"}")
+            echo "   getChatMember: $(echo "$cm" | jq -r 'if .ok then .result.status + (if .result.can_post_messages then " can_post=true" else " can_post=false" end) else "ERR " + (.description // "?") end')"
+          }
+          probe "${T1:-}" TG_BOT_TOKEN
+          probe "${T2:-}" TG_BOT_TOKEN_2
+          probe "${T3:-}" TG_BOT_TOKEN_3

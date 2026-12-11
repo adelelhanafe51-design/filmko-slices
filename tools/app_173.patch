@@ -1,0 +1,745 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index a0e7fff..b19ac27 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -17,8 +17,8 @@ android {
+         applicationId = "com.filmko.app"
+         minSdk = 23
+         targetSdk = 34
+-        versionCode = 168
+-        versionName = "2.8.83"
++        versionCode = 173
++        versionName = "2.8.88"
+         // مفتاح الختم من ملف خارج الريبو (غير موجود = فاضي، والقراءة العادية تفضل شغالة)
+         val sealFile = System.getenv("SEAL_KEY_FILE")?.let { File(it) }
+         val sealKey = if (sealFile != null && sealFile.exists()) sealFile.readText().trim() else ""
+diff --git a/app/src/main/java/com/filmko/app/Admin.kt b/app/src/main/java/com/filmko/app/Admin.kt
+index a8cdc0c..ca018d3 100644
+--- a/app/src/main/java/com/filmko/app/Admin.kt
++++ b/app/src/main/java/com/filmko/app/Admin.kt
+@@ -167,7 +167,8 @@ fun AdminScreen(nav: Nav) {
+     val chips = listOf(
+         "المحتوى" to listOf("المحتوى", "QR"),
+         "الإعلانات" to listOf("زر ادعمنا"),
+-        "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة")
++        "البلاغات" to listOf("البلاغات", "الدعم", "الأجهزة"),
++        "شاي" to listOf("التوكنات")
+     )
+ 
+     Column(Modifier.fillMaxSize()) {
+@@ -200,6 +201,7 @@ fun AdminScreen(nav: Nav) {
+             20 -> ReportsTab(nav) { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
+             21 -> ChatAdminTab()
+             22 -> UsersTab { id -> ChatAdmin.target.value = id; sel = 2; sub = 1 }
++            30 -> ShaiTab()
+             else -> ContentTab(nav)
+         } }
+     }
+diff --git a/app/src/main/java/com/filmko/app/Cat.kt b/app/src/main/java/com/filmko/app/Cat.kt
+index 78f3877..1ad82ee 100644
+--- a/app/src/main/java/com/filmko/app/Cat.kt
++++ b/app/src/main/java/com/filmko/app/Cat.kt
+@@ -22,18 +22,54 @@ object Cat {
+         return m
+     }
+ 
+-    /** كل العناوين المنشورة من الفهرس الساكن */
+-    suspend fun titles(): List<Title> = try {
+-        val j = JSONObject(quick(base() + "index.json"))
+-        val arr = j.optJSONArray("titles") ?: return emptyList()
+-        (0 until arr.length()).mapNotNull { i ->
+-            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+-            val id = o.optString("id")
+-            if (id.isBlank()) return@mapNotNull null
+-            val d = o.optJSONObject("d") ?: JSONObject()
+-            titleOf(id, Seal.open(id, mapOfJson(d)))
+-        }
+-    } catch (_: Throwable) { emptyList() }
++    /** 169: نسخة محفوظة من الفهرس على الجهاز — الرئيسية تفتح بيها فورًا وحتى بدون نت */
++    private fun idxFile(): java.io.File = java.io.File(Repo.appCtx.filesDir, "cat_index.json")
++
++    private fun cachedIndex(): String? = try {
++        val f = idxFile()
++        if (f.exists() && f.length() > 1024L) f.readText(Charsets.UTF_8) else null
++    } catch (_: Throwable) { null }
++
++    private fun storeIndex(t: String) {
++        try {
++            val f = idxFile()
++            val tmp = java.io.File(f.parentFile, "cat_index.tmp")
++            tmp.writeText(t, Charsets.UTF_8)
++            if (f.exists()) f.delete()
++            if (!tmp.renameTo(f)) { f.writeText(t, Charsets.UTF_8); tmp.delete() }
++        } catch (_: Throwable) {}
++    }
++
++    /** كل العناوين المنشورة من النسخة المحفوظة (بدون شبكة) */
++    fun titlesCached(): List<Title> = parse(cachedIndex())
++
++    /** كل العناوين المنشورة من الفهرس الساكن — وبيحفظ نسخة على الجهاز للفتحة الجاية */
++    suspend fun titles(): List<Title> {
++        val txt = try { quick(base() + "index.json") } catch (_: Throwable) { null }
++        if (txt.isNullOrBlank()) return titlesCached()
++        val l = parse(txt)
++        if (l.isEmpty()) return titlesCached()
++        storeIndex(txt)
++        return l
++    }
++
++    /** فك كل عنوان لوحده: عنوان واحد بايظ ميسقطش الكتالوج كله */
++    private fun parse(txt: String?): List<Title> {
++        if (txt.isNullOrBlank()) return emptyList()
++        return try {
++            val j = JSONObject(txt)
++            val arr = j.optJSONArray("titles") ?: return emptyList()
++            (0 until arr.length()).mapNotNull { i ->
++                try {
++                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
++                    val id = o.optString("id")
++                    if (id.isBlank()) return@mapNotNull null
++                    val d = o.optJSONObject("d") ?: JSONObject()
++                    titleOf(id, Seal.open(id, mapOfJson(d)))
++                } catch (_: Throwable) { null }
++            }
++        } catch (_: Throwable) { emptyList() }
++    }
+ 
+     /** حلقات مسلسل من ملفه الساكن /cat/e/<id>.json */
+     suspend fun episodes(titleId: String): List<Episode> = try {
+@@ -46,14 +82,19 @@ object Cat {
+         }.sortedWith(compareBy({ it.season }, { it.number }))
+     } catch (_: Throwable) { emptyList() }
+ 
+-    /** مهلة قصيرة (1.5 ث): فشل سريع أهم من الانتظار — مفيش تعليق للمستخدم */
++    /** 169: مهل أوسع — الفهرس 553 كيلوبايت، ومهلة 1.5 ث كانت بتفشّل التحميل على نت الموبايل */
+     private suspend fun quick(u: String): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+         val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+-        c.connectTimeout = 1500
+-        c.readTimeout = 1500
++        c.connectTimeout = 8000
++        c.readTimeout = 20000
+         c.useCaches = false
++        // 169: الاستضافة بتقدم gzip لو طلبناه (553 كيلو → 309 كيلو) — Java مش بيطلبه لوحده
++        c.setRequestProperty("Accept-Encoding", "gzip")
+         try {
+-            c.inputStream.bufferedReader().readText()
++            val ins: java.io.InputStream = c.inputStream
++            val enc = (c.contentEncoding ?: "").lowercase()
++            val s2 = if (enc.contains("gzip")) java.util.zip.GZIPInputStream(ins) else ins
++            s2.bufferedReader().readText()
+         } finally {
+             c.disconnect()
+         }
+@@ -164,13 +205,17 @@ object Cat {
+ 
+     // ---------- 167: قراءة متزامنة للمرايا والمفاتيح من الملفات الساكنة (بدون فايرستور) ----------
+     /** قراءة نص متزامنة (بتتنادى من خيوط خلفية: التشغيل/التحميل) */
+-    fun rawSync(path: String, ms: Int = 4000): String? = try {
++    fun rawSync(path: String, ms: Int = 8000): String? = try {
+         val c = java.net.URL(base() + path).openConnection() as java.net.HttpURLConnection
+         c.connectTimeout = ms
+         c.readTimeout = ms
+         c.useCaches = false
++        c.setRequestProperty("Accept-Encoding", "gzip")
+         try {
+-            val t = c.inputStream.bufferedReader().readText()
++            val ins: java.io.InputStream = c.inputStream
++            val enc = (c.contentEncoding ?: "").lowercase()
++            val s2 = if (enc.contains("gzip")) java.util.zip.GZIPInputStream(ins) else ins
++            val t = s2.bufferedReader().readText()
+             if (t.trimStart().startsWith("{")) t else null
+         } finally { c.disconnect() }
+     } catch (_: Throwable) { null }
+diff --git a/app/src/main/java/com/filmko/app/Details.kt b/app/src/main/java/com/filmko/app/Details.kt
+index 486be0c..1dc61cd 100644
+--- a/app/src/main/java/com/filmko/app/Details.kt
++++ b/app/src/main/java/com/filmko/app/Details.kt
+@@ -121,7 +121,8 @@ fun DetailsBody(t: Title, all: List<Title>, nav: Nav) {
+         val l = if (!t.isSeries) t.links
+         else (eps.firstOrNull { it.id == lastId } ?: eps.firstOrNull())?.links
+         val u = if (l == null) "" else l.main.ifBlank { l.play.values.firstOrNull().orEmpty() }
+-        if (u.isNotBlank()) Warmup.prefetch(ctx, u)
++        // 170: ahead بتحل مرجع تيليجرام/المرايا الأول كمان، مش بس بتسخّن الروابط المباشرة
++        if (u.isNotBlank()) Warmup.ahead(ctx, u)
+     }
+ 
+     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+diff --git a/app/src/main/java/com/filmko/app/Home.kt b/app/src/main/java/com/filmko/app/Home.kt
+index a4af547..1eed936 100644
+--- a/app/src/main/java/com/filmko/app/Home.kt
++++ b/app/src/main/java/com/filmko/app/Home.kt
+@@ -107,6 +107,7 @@ fun HomeScreen(nav: Nav, startSel: Int = -1) {
+     var lowData by remember { mutableStateOf(Perf.lowData(ctx)) }
+     val lite = remember(cfg, loaded, lowData) { Perf.lite(ctx, o.perf) }
+     val offline by Repo.fromCache.collectAsState()
++    // 172: الشريحة الأصلية الواحدة في أعلى الرئيسية زي ما كانت
+     val slides = remember(sorted, o, hidden) { o.slides(sorted, hidden) }
+     val list = remember(sorted, sel, kw) {
+         if (kw.isNotEmpty()) sorted.filter { t -> t.name.contains(kw, true) || t.cast.any { it.contains(kw, true) } }
+diff --git a/app/src/main/java/com/filmko/app/JobProvision.kt b/app/src/main/java/com/filmko/app/JobProvision.kt
+index 611f2cc..02764bd 100644
+--- a/app/src/main/java/com/filmko/app/JobProvision.kt
++++ b/app/src/main/java/com/filmko/app/JobProvision.kt
+@@ -188,6 +188,25 @@ object JobProvision {
+         if (lack.isNotEmpty()) return fail("✗ الأسرار مش ظاهرة بعد الضبط: ${lack.joinToString(", ")}")
+         step("✓ الأسرار الخمسة مضبوطة")
+ 
++        // 171: أسرار النشر والتوقيع. GitHub مابيرجّعش قيمة أي سر بعد كتابته، فالقيم دي لازم تكون
++        // محفوظة في مستند مختوم واحد (secrets/pub) عشان أي حساب جديد يقدر ينشر APK مش يرفع فيديو بس.
++        val PUB = listOf("MIRROR_TOKEN", "GITLAB_TOKEN", "BUILD_SSH_KEY", "KS_B64", "KS_PASS")
++        val pubDoc = try {
++            val d = kotlinx.coroutines.withTimeoutOrNull(15_000L) { Repo.db.collection("secrets").document("pub").get().await() }
++            if (d != null && d.exists()) Seal.open("secrets/pub", d.data ?: emptyMap()) else emptyMap()
++        } catch (_: Exception) { emptyMap<String, Any?>() }
++        val pubHave = PUB.filter { (pubDoc[it] as? String).orEmpty().isNotBlank() }
++        if (pubHave.isEmpty()) {
++            step("• أسرار النشر مش متحفوظة في secrets/pub — الحساب ده هيرفع فيديو بس ومش هينشر APK")
++        } else {
++            var wrote = 0
++            for (n in pubHave) if (CloudBackup.setRepoSecret(src, repo, n, pubDoc[n] as String)) wrote++
++            if (wrote == pubHave.size) step("✓ أسرار النشر اتكتبت (${pubHave.joinToString(", ")})")
++            else step("⚠ اتكتب $wrote من ${pubHave.size} من أسرار النشر — الباقي محتاج صلاحية admin على المستودع")
++            val missPub = PUB.filter { it !in pubHave }
++            if (missPub.isNotEmpty()) step("• ناقص في secrets/pub: ${missPub.joinToString(", ")}")
++        }
++
+         // 7) فحص وجود الـworkflows عند GitHub
+         val wf = Http.call("GET", "https://api.github.com/repos/$repo/actions/workflows", hdr(tok))
+         val names = try { val a = JSONObject(wf.body).optJSONArray("workflows"); (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it).optString("path") }.toSet() } catch (_: Exception) { emptySet() }
+diff --git a/app/src/main/java/com/filmko/app/Media.kt b/app/src/main/java/com/filmko/app/Media.kt
+index 67572ee..91b8335 100644
+--- a/app/src/main/java/com/filmko/app/Media.kt
++++ b/app/src/main/java/com/filmko/app/Media.kt
+@@ -160,6 +160,41 @@ object MediaStack {
+ object Warmup {
+     private val exec = Executors.newSingleThreadExecutor()
+     private val seen = ConcurrentHashMap<String, Boolean>()
++    // 170: روابط جاري تسخينها دلوقتي — المشغل بيديها فرصة قبل ما يفتح بنفسه
++    private val inflight = ConcurrentHashMap<String, Boolean>()
++
++    /** هل فيه تسخين شغال على الرابط ده؟ */
++    fun pending(rawUrl: String): Boolean = inflight.containsKey(Media.normalize(rawUrl))
++
++    /**
++     * 170: تسخين مبكر من شاشة التفاصيل قبل الضغط على تشغيل.
++     * مرجع تيليجرام/المرايا بيتحل الأول (النتيجة محفوظة في TgParts)، وبعدها كاش بداية الملف.
++     */
++    fun ahead(ctx: Context, rawUrl: String) {
++        val u = Media.normalize(rawUrl)
++        if (u.isBlank()) return
++        if (seen.putIfAbsent(u, true) != null) return
++        val app = ctx.applicationContext
++        inflight[u] = true
++        exec.execute {
++            try {
++                var target = u
++                if (!u.startsWith("http")) {
++                    target = Flk.direct(u)
++                    if (target.isBlank()) return@execute
++                }
++                if (target.contains("workers.dev/resolve")) {
++                    // بعد الحل بنسخّن نفس الرابط اللي المشغل هيفتحه بالظبط (الجزء الأول بعد التحويل)
++                    val r = TgParts.resolve(target)
++                    if (r != null && r.parts.isNotEmpty()) target = r.parts.first()
++                }
++                run(app, target)
++            } catch (_: Throwable) {
++            } finally {
++                inflight.remove(u)
++            }
++        }
++    }
+     private const val HEAD_EXTRA = 1_500_000L
+     private const val CAP = 20L * 1024 * 1024
+ 
+@@ -170,11 +205,14 @@ object Warmup {
+         if (k != Kind.DIRECT && k != Kind.UNKNOWN) return
+         if (seen.putIfAbsent(url, true) != null) return
+         val app = ctx.applicationContext
++        inflight[url] = true
+         exec.execute {
+             try {
+                 run(app, url)
+             } catch (t: Throwable) {
+                 seen.remove(url)
++            } finally {
++                inflight.remove(url)
+             }
+         }
+     }
+diff --git a/app/src/main/java/com/filmko/app/Player.kt b/app/src/main/java/com/filmko/app/Player.kt
+index 77c3a16..f4acaa1 100644
+--- a/app/src/main/java/com/filmko/app/Player.kt
++++ b/app/src/main/java/com/filmko/app/Player.kt
+@@ -219,7 +219,7 @@ fun PlayerBody(t: Title, ep: Episode?, eps: List<Episode>, nav: Nav) {
+                     .setBufferDurationsMs(
+                         if (low) 8_000 else 15_000,
+                         if (low) 25_000 else 60_000,
+-                        1_000, 3_000
++                        500, 2_000
+                     )
+                     .setTargetBufferBytes(if (low) 12 shl 20 else DefaultLoadControl.DEFAULT_TARGET_BUFFER_BYTES)
+                     .setPrioritizeTimeOverSizeThresholds(true)
+@@ -249,6 +249,12 @@ fun PlayerBody(t: Title, ep: Episode?, eps: List<Episode>, nav: Nav) {
+         if (kind == Kind.UNKNOWN) return@LaunchedEffect
+         errMsg = ""
+         errCode = ""
++        // 170: لو فيه تسخين شغال على نفس الرابط، ندي فرصة قصيرة (بحد أقصى 700 مللي) قبل ما نفتح بنفسنا
++        if (Warmup.pending(rawUrl)) {
++            kotlinx.coroutines.withTimeoutOrNull(700L) {
++                while (Warmup.pending(rawUrl)) kotlinx.coroutines.delay(50L)
++            }
++        }
+         val pos = if (exo.mediaItemCount > 0) exo.currentPosition else Repo.getPos(key)
+         exo.setMediaItem(mediaItemFor(url, kind), pos.coerceAtLeast(0L))
+         exo.prepare()
+diff --git a/app/src/main/java/com/filmko/app/Repo.kt b/app/src/main/java/com/filmko/app/Repo.kt
+index a7063e0..394e4b1 100644
+--- a/app/src/main/java/com/filmko/app/Repo.kt
++++ b/app/src/main/java/com/filmko/app/Repo.kt
+@@ -55,79 +55,74 @@ object Repo {
+         if (auth.currentUser?.email != null) auth.signOut()
+         Stats.init()
+         startTitles()
+-        // الإعدادات: الملف الساكن /cat/app.json أولًا (بلا كوتة، وبيفضل شغال لو فايرستور 429)، وفايرستور يحدّث بعدها لو رد
++        // 169: الإعدادات من الملف الساكن /cat/app.json بس — مفيش فايرستور ومفيش انتظار لأي رد منه
+         kotlinx.coroutines.GlobalScope.launch {
+-            val c = try { Cat.appCfg() } catch (_: Throwable) { emptyMap() }
+-            if (c.isNotEmpty() && appCfg.value.isEmpty()) appCfg.value = c
+-        }
+-        db.collection("config").document("app").addSnapshotListener { s, _ ->
+-            val d = s?.data
+-            if (d != null && d.isNotEmpty()) appCfg.value = d
++            var n = 0
++            while (true) {
++                val c = try { Cat.appCfg() } catch (_: Throwable) { emptyMap() }
++                if (c.isNotEmpty()) { appCfg.value = c; break }
++                n++
++                if (n > 12) break
++                kotlinx.coroutines.delay(minOf(60_000L, 2_000L shl minOf(n, 5)))
++            }
+         }
+-        db.collection("config").document("dbptr").addSnapshotListener { s, _ -> DbSwitch.cachePointer(appCtx, s?.getString("url"), s?.getString("pub")) }
+         kotlinx.coroutines.GlobalScope.launch { kotlinx.coroutines.delay(20_000L); DbSwitch.checkPointer(appCtx); DbSwitch.autoFailover(appCtx) }
+         Thread { try { Thread.sleep(20_000L); Storage.watch(); Support.watch() } catch (_: Throwable) {} }.start()
+         ensureUser()
+     }
+ 
+-    @Volatile private var retryN = 0
+     val fromCache = kotlinx.coroutines.flow.MutableStateFlow(false)
++    @Volatile private var titleJob: kotlinx.coroutines.Job? = null
+ 
++    /**
++     * 169: الكتالوج الساكن /cat هو المصدر الوحيد — مفيش فايرستور ولا انتظار لأي رد منه.
++     * الترتيب: النسخة المحفوظة على الجهاز (بتظهر فورًا وحتى بدون نت) ثم الشبكة بإعادة محاولة مستمرة.
++     */
+     fun startTitles() {
+         reg?.remove()
+-        // الكتالوج الساكن /cat/index.json أولًا: بيظهر فورًا وبيشتغل لو فايرستور 429؛ فايرستور يستبدله لو رد
+-        if (!loaded.value) kotlinx.coroutines.GlobalScope.launch {
+-            val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
+-            if (l.isNotEmpty() && !loaded.value) {
+-                titles.value = l
++        reg = null
++        if (loaded.value) return
++        if (titleJob?.isActive == true) return
++        titleJob = kotlinx.coroutines.GlobalScope.launch {
++            val cached = try { Cat.titlesCached() } catch (_: Throwable) { emptyList() }
++            if (cached.isNotEmpty() && !loaded.value) {
++                titles.value = cached
+                 loaded.value = true
+                 fromCache.value = true
+                 loadError.value = false
+             }
+-        }
+-        reg = db.collection("titles").orderBy("createdAt", Query.Direction.DESCENDING).limit(limit)
+-            .addSnapshotListener(kotlinx.coroutines.Dispatchers.IO.asExecutor()) { s, e ->
+-                if (s != null) {
+-                    retryN = 0
+-                    fromCache.value = s.metadata.isFromCache
+-                    val l = s.documents.mapNotNull { it.toTitle() }
+-                    // 167: رد فايرستور الفاضي ميمسحش الكتالوج الساكن المعروض
+-                    if (l.isNotEmpty()) {
+-                        titles.value = l + extra.values.filter { e2 -> l.none { it.id == e2.id } }
+-                        loaded.value = true
+-                    }
+-                    try { AutoPilot.pruneMissing() } catch (_: Throwable) {}
++            var n = 0
++            while (true) {
++                val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
++                if (l.isNotEmpty()) {
++                    titles.value = mergeExtra(l)
++                    loaded.value = true
++                    fromCache.value = false
+                     loadError.value = false
+-                } else if (e != null) {
+-                    if (!loaded.value) loadError.value = true
+-                    // إعادة المحاولة بتأخير متزايد (3 ث ثم 6 ثم 12 ... بحد أقصى دقيقة)
+-                    val wait = minOf(60_000L, 3_000L shl minOf(retryN, 5)); retryN++
+-                    kotlinx.coroutines.GlobalScope.launch { kotlinx.coroutines.delay(wait); startTitles() }
+-               staticFallback()   // فايرستور واقع (429) أو رجع فاضي: الكتالوج الساكن بدل شاشه فاضيه
++                    break
+                 }
++                // فشل أو مهلة: إعادة محاولة بتأخير متزايد (2 ث … 60 ث) لحد ما الكتالوج يوصل
++                n++
++                kotlinx.coroutines.delay(minOf(60_000L, 2_000L shl minOf(n, 5)))
+             }
+-    }
+-
+-    @Volatile private var staticTried = false
+-
+-    /** كتالوج ساكن من /cat — بيشتغل مرة واحدة لو الفايرستور مردش */
+-    fun staticFallback() {
+-        if (staticTried || loaded.value) return
+-        staticTried = true
+-        kotlinx.coroutines.GlobalScope.launch {
+-            val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
+-            if (l.isNotEmpty() && !loaded.value) {
+-                titles.value = l
+-                loaded.value = true
+-                loadError.value = false
+-                fromCache.value = true
++            // تحديث هادي كل 30 دقيقة: العناوين الجديدة تظهر من غير ما المستخدم يقفل الأبلكيشن
++            while (true) {
++                kotlinx.coroutines.delay(30 * 60_000L)
++                val l = try { Cat.titles() } catch (_: Throwable) { emptyList() }
++                if (l.isNotEmpty()) titles.value = mergeExtra(l)
+             }
+         }
+     }
+ 
++    private fun mergeExtra(l: List<Title>): List<Title> {
++        val ex = extra.values.filter { e2 -> l.none { it.id == e2.id } }
++        return if (ex.isEmpty()) l else l + ex
++    }
++
+     /** رقم العمل (qn) -> معرّف الوثيقة. للينك المرقّم: https://<host>/3 أو /3.jpg */
+     suspend fun byQn(n: Long): String? = try {
+-        db.collection("titles").whereEqualTo("qn", n).limit(1).get().await().documents.firstOrNull()?.id
++        // 169: رقم العمل من الكتالوج الساكن (المحمّل، وإلا الملف مباشرة)
++        (titles.value.firstOrNull { it.qn == n } ?: Cat.titles().firstOrNull { it.qn == n })?.id
+     } catch (_: Exception) { null }
+ 
+     // منشور قديم مش ضمن أول دفعة (يُستخدم لفتحه من QR)
+@@ -141,12 +136,7 @@ object Repo {
+                 if (titles.value.none { it.id == id }) titles.value = titles.value + t
+                 return@launch
+             }
+-            if (!isAdmin.value) return@launch
+-            db.collection("titles").document(id).get().addOnSuccessListener { d ->
+-                val x = d.toTitle() ?: return@addOnSuccessListener
+-                extra[id] = x
+-                if (titles.value.none { it.id == id }) titles.value = titles.value + x
+-            }
++            // 169: مفيش قراءة احتياطية من فايرستور — اللي مش في الكتالوج الساكن يبقى مش موجود
+         }
+     }
+ 
+@@ -188,24 +178,12 @@ object Repo {
+     }
+ 
+     fun episodes(titleId: String): Flow<List<Episode>> = callbackFlow {
+-        // الحلقات من /cat/e/<id>.json أولًا (سريع وبلا كوتة)، وفايرستور يحدّث بعدها لو رد
++        // 169: الحلقات من الملف الساكن /cat/e/<id>.json بس — مفيش فايرستور ومفيش انتظار
+         kotlinx.coroutines.GlobalScope.launch {
+             val l = try { Cat.episodes(titleId) } catch (_: Throwable) { emptyList() }
+             if (l.isNotEmpty()) trySend(l)
+         }
+-        val r = db.collection("titles").document(titleId).collection("episodes")
+-            .addSnapshotListener { s, e ->
+-                if (s != null) {
+-                    val l = s.documents.mapNotNull { it.toEpisode() }
+-                        .sortedWith(compareBy({ it.season }, { it.number }))
+-                    if (l.isNotEmpty()) trySend(l)
+-                    else kotlinx.coroutines.GlobalScope.launch { trySend(Cat.episodes(titleId)) }
+-                } else if (e != null) {
+-                    // فايرستور مردش (429/شبكة): الحلقات من الملف الساكن /cat/e/<id>.json
+-                    kotlinx.coroutines.GlobalScope.launch { trySend(Cat.episodes(titleId)) }
+-                }
+-            }
+-        awaitClose { r.remove() }
++        awaitClose { }
+     }
+ 
+     fun rows(col: String, order: String, max: Long): Flow<List<Pair<String, Map<String, Any?>>>> = callbackFlow {
+diff --git a/app/src/main/java/com/filmko/app/ShaiTab.kt b/app/src/main/java/com/filmko/app/ShaiTab.kt
+new file mode 100644
+index 0000000..618b0c8
+--- /dev/null
++++ b/app/src/main/java/com/filmko/app/ShaiTab.kt
+@@ -0,0 +1,225 @@
++package com.filmko.app
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
++import androidx.compose.material3.HorizontalDivider
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
++import org.json.JSONObject
++
++/**
++ * 171: تاب "شاي" — كل توكنات GitHub في مكان واحد.
++ * اللي بيرد 200 بيظهر فوق كشغال، واللي بيرد 401/403 بيظهر مطوي بكوده ومعاه زرار استبدال.
++ * الإضافة والاستبدال بيمشوا على نفس مسار التجهيز الكامل (JobProvision): مستودع + ملفات + أسرار + تسجيل.
++ * المصادر: مصدر الفيديو ومصدر النسخ (المفتاح في الاتنين هو التوكن نفسه).
++ */
++object Shai {
++
++    class Probe(val ok: Boolean, val code: Int, val login: String, val left: Int, val note: String)
++
++    private fun hdr(t: String) = mapOf("Authorization" to "Bearer $t", "Accept" to "application/vnd.github+json")
++
++    /** فحص حي: مين صاحب التوكن، شغال ولا لأ، وفاضل كام في الكوتة */
++    suspend fun probe(tok: String): Probe = withContext(Dispatchers.IO) {
++        if (tok.isBlank()) return@withContext Probe(false, 0, "", -1, "مفيش توكن")
++        val u = try {
++            Http.call("GET", "https://api.github.com/user", hdr(tok))
++        } catch (e: Exception) {
++            return@withContext Probe(false, -1, "", -1, "مفيش اتصال")
++        }
++        val login = try { JSONObject(u.body).optString("login") } catch (_: Exception) { "" }
++        val left = try {
++            val rl = Http.call("GET", "https://api.github.com/rate_limit", hdr(tok))
++            JSONObject(rl.body).optJSONObject("resources")?.optJSONObject("core")?.optInt("remaining", -1) ?: -1
++        } catch (_: Exception) { -1 }
++        when (u.code) {
++            200 -> Probe(true, 200, login, left, "شغال، فاضل $left في الكوتة")
++            401 -> Probe(false, 401, login, -1, "التوكن باظ أو اتشال (401)")
++            403 -> Probe(false, 403, login, left, "الحساب موقوف أو الكوتة خلصت (403)")
++            else -> Probe(false, u.code, login, left, "رد غير متوقع (${u.code})")
++        }
++    }
++
++    /** كل صف فيه توكن GitHub: الفيديو + النسخ. بيرجّع (الخدمة، الصف) */
++    fun rows(): List<Pair<String, Sources.Src>> =
++        listOf(Sources.VIDEO, Sources.BACKUP).flatMap { svc ->
++            Sources.items(svc).filter { it.key.isNotBlank() }.map { svc to it }
++        }
++
++    fun svcName(svc: String): String = when (svc) {
++        Sources.VIDEO -> "رفع الفيديو"
++        Sources.BACKUP -> "النسخ الاحتياطي"
++        else -> svc
++    }
++}
++
++@Composable
++fun ShaiTab() {
++    val ctx = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var rows by remember { mutableStateOf(listOf<Pair<String, Sources.Src>>()) }
++    var probes by remember { mutableStateOf(mapOf<String, Shai.Probe>()) }
++    var busy by remember { mutableStateOf(false) }
++    var add by remember { mutableStateOf(false) }
++    var tok by remember { mutableStateOf("") }
++    var msg by remember { mutableStateOf("") }
++    var replacing by remember { mutableStateOf<Pair<String, Sources.Src>?>(null) }
++
++    suspend fun refresh() {
++        busy = true
++        try { Sources.loadAll() } catch (_: Exception) {}
++        val l = Shai.rows()
++        val m = HashMap<String, Shai.Probe>()
++        for ((_, r) in l) m[r.key] = Shai.probe(r.key)
++        rows = l
++        probes = m
++        busy = false
++    }
++
++    LaunchedEffect(Unit) { refresh() }
++
++    val working = rows.filter { probes[it.second.key]?.ok == true }
++    val dead = rows.filter { probes[it.second.key]?.ok != true }
++    val missing = 0
++
++    Column(
++        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
++        verticalArrangement = Arrangement.spacedBy(10.dp)
++    ) {
++        Text("شاي — توكنات GitHub", fontWeight = FontWeight.Bold, fontSize = 19.sp)
++        Text(
++            "التوكنات اللي شغالة فعلاً بتظهر فوق. اللي وقع بيظهر تحت بكوده. توكن جديد بيعمل لنفسه المستودع والملفات والأسرار ويسجّل نفسه، " +
++                "فلو كل الحسابات وقعت تكفي واحد جديد ترجّع النظام.",
++            color = C.Muted, fontSize = 12.sp
++        )
++
++        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
++            Button(onClick = { add = !add; replacing = null; msg = "" }, modifier = Modifier.weight(1f)) {
++                Text(if (add) "إغلاق" else "أضف توكن")
++            }
++            OutlinedButton(enabled = !busy, onClick = { scope.launch { refresh() } }, modifier = Modifier.weight(1f)) {
++                Text(if (busy) "بيفحص…" else "أعد الفحص")
++            }
++        }
++
++        if (add || replacing != null) {
++            val old = replacing
++            OutlinedButton(
++                onClick = {
++                    ctx.startActivity(
++                        android.content.Intent(
++                            android.content.Intent.ACTION_VIEW,
++                            android.net.Uri.parse("https://github.com/settings/tokens/new?scopes=repo,workflow&description=filmko")
++                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
++                    )
++                },
++                modifier = Modifier.fillMaxWidth()
++            ) { Text("اعمل توكن (repo + workflow)") }
++            OutlinedTextField(
++                value = tok, onValueChange = { tok = it }, singleLine = true,
++                label = { Text(if (old == null) "توكن GitHub الجديد" else "التوكن البديل") },
++                visualTransformation = PasswordVisualTransformation(),
++                modifier = Modifier.fillMaxWidth()
++            )
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
++                OutlinedButton(onClick = { tok = ctx.clipText().trim() }) { Text("لصق") }
++                Button(
++                    enabled = !busy && tok.trim().isNotBlank(),
++                    onClick = {
++                        val t = tok.trim()
++                        busy = true; msg = "جاري التجهيز الكامل…"
++                        scope.launch {
++                            msg = try {
++                                val r = JobProvision.run(t)
++                                if (old != null && !r.contains("✗")) {
++                                    // القديم بيتوقف مش بيتمسح: تاريخه بيفضل موجود
++                                    try { Sources.update(old.first, old.second.copy(enabled = false)) } catch (_: Exception) {}
++                                }
++                                if (!r.contains("✗")) { tok = ""; replacing = null; add = false }
++                                r
++                            } catch (e: Exception) { "✗ " + (e.message ?: "خطأ") }
++                            refresh()
++                        }
++                    },
++                    modifier = Modifier.weight(1f)
++                ) { Text(if (busy) "…" else "جهّز واربط") }
++            }
++            if (msg.isNotBlank()) Text(msg, fontSize = 12.sp, color = if (msg.contains("✗")) C.Red else C.Muted)
++        }
++
++        HorizontalDivider(color = C.Border)
++        Text("شغالة (${working.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
++        if (working.isEmpty()) Text(if (busy) "بيفحص…" else "مفيش توكن شغال", color = C.Muted, fontSize = 12.sp)
++        working.forEach { (svc, r) ->
++            val p = probes[r.key]
++            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
++                Text(p?.login?.takeIf { it.isNotBlank() } ?: r.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
++                Text("${Shai.svcName(svc)} • ${r.extra["repo"].orEmpty()} • ${p?.note ?: ""}", fontSize = 12.sp, color = C.Muted)
++                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
++                    TextButton(onClick = { replacing = svc to r; add = false; msg = "" }) { Text("استبدل", fontSize = 12.sp) }
++                    TextButton(onClick = {
++                        scope.launch {
++                            try { Sources.update(svc, r.copy(enabled = false)) } catch (_: Exception) {}
++                            refresh()
++                        }
++                    }) { Text("أوقف", fontSize = 12.sp) }
++                }
++            }
++        }
++
++        if (dead.isNotEmpty()) {
++            HorizontalDivider(color = C.Border)
++            Text("مش شغالة (${dead.size})", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = C.Red)
++            dead.forEach { (svc, r) ->
++                val p = probes[r.key]
++                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
++                    Text(r.name.ifBlank { p?.login ?: "توكن" }, fontSize = 14.sp)
++                    Text("${Shai.svcName(svc)} • ${p?.note ?: "لسه ما اتفحصش"}${if (r.enabled) "" else " • متوقف"}", fontSize = 12.sp, color = C.Red)
++                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
++                        TextButton(onClick = { replacing = svc to r; add = false; msg = "" }) { Text("استبدل", fontSize = 12.sp) }
++                        if (!r.enabled) TextButton(onClick = {
++                            scope.launch {
++                                try { Sources.update(svc, r.copy(enabled = true)) } catch (_: Exception) {}
++                                refresh()
++                            }
++                        }) { Text("شغّل", fontSize = 12.sp) }
++                    }
++                }
++            }
++        }
++
++        Text(
++            "الفحص بيحصل لحظة فتح التاب (طلب واحد لكل توكن). فحص الساعة في السحابة بيكتب الحالة في secrets/tokhealth، " +
++                "وبيبعت سطر واحد للأدمن لما توكن يقع.",
++            color = C.Muted, fontSize = 11.sp
++        )
++        if (missing > 0) Text("ناقص $missing", fontSize = 11.sp, color = C.Red)
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/TgParts.kt b/app/src/main/java/com/filmko/app/TgParts.kt
+index 2414a5f..ff464dd 100644
+--- a/app/src/main/java/com/filmko/app/TgParts.kt
++++ b/app/src/main/java/com/filmko/app/TgParts.kt
+@@ -63,6 +63,14 @@ object TgParts {
+         return res
+     }
+ 
++    /** 170: رابط الجزء الموقّع بعد 302 من الووركر (من غير ما نتبع التحويل) */
++    private fun locOf(workerUrl: String): String? = try {
++        val req = Request.Builder().url(workerUrl).header("User-Agent", Net.UA).get().build()
++        noRedirect.newCall(req).execute().use { r ->
++            if (r.code in 300..399) r.header("Location")?.takeIf { it.isNotBlank() } else null
++        }
++    } catch (_: Exception) { null }
++
+     private fun b64(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+ 
+     private fun workerUrl(ref: String, tok: String): String =
+@@ -77,17 +85,22 @@ object TgParts {
+         if (n < 2 || fids.size < 2) return null
+         val chat = ref.removePrefix("tg://").substringBefore('/')
+         val urls = fids.map { workerUrl("tg://" + chat + "/" + it, tok) }
+-        // حجم الجزء الأخير: نحل رابطه ثم HEAD عليه
+-        val lastUrl = try {
+-            val req = Request.Builder().url(urls.last()).header("User-Agent", Net.UA).get().build()
+-            noRedirect.newCall(req).execute().use { r ->
+-                if (r.code in 300..399) r.header("Location") else null
+-            }
+-        } catch (e: Exception) { null } ?: return null
++        // 170: الجزء الأخير (لحجمه) والجزء الأول (لأول بايت عند التشغيل) بيتحلوا في نفس الوقت بدل ما يبقوا ورا بعض
++        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
++        val lastF = pool.submit(java.util.concurrent.Callable<String?> { locOf(urls.last()) })
++        val firstF = pool.submit(java.util.concurrent.Callable<String?> { locOf(urls.first()) })
++        val lastUrl = try { lastF.get(25, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { null }
++        val firstUrl = try { firstF.get(25, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { null }
++        pool.shutdown()
++        if (lastUrl == null) return null
+         val lastSize = headSize(lastUrl)
+         if (lastSize <= 0) return null
+         val sizes = LongArray(urls.size) { i -> if (i == urls.size - 1) lastSize else PART }
+-        return Res(urls, sizes)
++        // الجزء الأول بيتخزن محلول جاهز (الرابط الموقّع) — بيوفر دورة تحويل كاملة عند أول بايت
++        val parts = ArrayList(urls)
++        // بنستبدل رابط الجزء الأول بس لو مفيش تشفير .flk في الصورة (عشان مسار فك التشفير يفضل زي ما هو)
++        if (firstUrl != null && urls.size > 1 && !Flk.isFlk(urls[0]) && !Flk.isFlk(firstUrl)) parts[0] = firstUrl
++        return Res(parts, sizes)
+     }
+ 
+     /** الطريقة القديمة: طلب واحد على رابط الووركر — 302 لملف واحد، أو JSON بأجزاء */

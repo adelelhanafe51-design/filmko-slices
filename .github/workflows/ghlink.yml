@@ -1,0 +1,34 @@
+name: ghlink
+run-name: ghlink ${{ inputs.ids }}
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "space separated title ids whose v-<id> release already exists on a fleet account"
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: ghlink
+  cancel-in-progress: false
+jobs:
+  link:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ghlink.mjs ${{ inputs.ids }}
+      - name: commit the link map and re-run the catalog so /cat/k picks it up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "ghlink"; git config user.email "ghlink@local"
+          git add tools/k_mirror_fix.json
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+          git commit -qm "ghlink: verified github release links (ftyp) for ${{ inputs.ids }}"
+          for i in 1 2 3 4 5; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 4; done

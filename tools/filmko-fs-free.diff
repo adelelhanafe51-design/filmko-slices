@@ -1,0 +1,232 @@
+diff --git a/app/src/main/java/com/filmko/app/Provision.kt b/app/src/main/java/com/filmko/app/Provision.kt
+index 253cf22..8d32328 100644
+--- a/app/src/main/java/com/filmko/app/Provision.kt
++++ b/app/src/main/java/com/filmko/app/Provision.kt
+@@ -3,6 +3,7 @@ package com.filmko.app
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.tasks.await
+ import kotlinx.coroutines.withContext
++import org.json.JSONArray
+ import org.json.JSONObject
+ 
+ /**
+@@ -183,3 +184,44 @@ object PoolRemote {
+         }
+     }
+ }
++
++/**
++ * مصادر النسخ الاحتياطي على الوركر (/src) بدل فايرستور — نفس نمط PoolRemote بالظبط:
++ * الوركر هو المصدر، والقاعدة مرآة، والكاش المحلي بيفتح الشاشة من غير نت.
++ * عشان كده شاشة النسخ الاحتياطي بتفتح وتشتغل وفايرستور بيرد 429.
++ */
++object SrcRemote {
++    private const val BASE = "https://filmko-cron.maser0000000.workers.dev"
++
++    private suspend fun token(): String? = try {
++        Repo.auth.currentUser?.getIdToken(false)?.await()?.token
++    } catch (_: Exception) { null }
++
++    /** صفوف النسخ الاحتياطي من الوركر، أو null لو النداء فشل */
++    suspend fun get(): List<Map<*, *>>? = withContext(Dispatchers.IO) {
++        val t = token() ?: return@withContext null
++        val r = Http.call("GET", BASE + "/src?svc=backup&t=" + java.net.URLEncoder.encode(t, "UTF-8"), emptyMap())
++        if (r.code != 200) return@withContext null
++        try {
++            val a = JSONObject(r.body).optJSONArray("rows") ?: return@withContext null
++            (0 until a.length()).mapNotNull { a.optJSONObject(it) as? Map<*, *> }
++        } catch (_: Exception) { null }
++    }
++
++    /** كتابة القائمة على الوركر (المصدر). فايرستور بيتكتب بعده كمرآة، وفشله مش فشل للحفظ */
++    suspend fun put(items: List<Sources.Src>): String = withContext(Dispatchers.IO) {
++        val t = token() ?: return@withContext "✗ مش مسجل دخول كأدمن"
++        val a = JSONArray()
++        for (s in items) {
++            a.put(JSONObject().put("id", s.id).put("name", s.name).put("key", s.key).put("enabled", s.enabled)
++                .put("extra", JSONObject(s.extra as Map<*, *>)))
++        }
++        val r = Http.call("PUT", BASE + "/src?svc=backup&t=" + java.net.URLEncoder.encode(t, "UTF-8"), emptyMap(), a.toString())
++        when {
++            r.code == 200 -> "✓ اتحفظ"
++            r.code == 401 -> "✗ الوركر رفض الجلسة (401)"
++            r.code == 403 -> "✗ الجلسة مش جلسة الأدمن (403)"
++            else -> "✗ الحفظ فشل (${r.code})"
++        }
++    }
++}
+diff --git a/app/src/main/java/com/filmko/app/QrShare.kt b/app/src/main/java/com/filmko/app/QrShare.kt
+index 417ee06..ebd2bd0 100644
+--- a/app/src/main/java/com/filmko/app/QrShare.kt
++++ b/app/src/main/java/com/filmko/app/QrShare.kt
+@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.remember
+@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.unit.sp
+ import androidx.core.content.ContextCompat
++import org.json.JSONObject
+ import java.net.URLEncoder
+ import kotlinx.coroutines.tasks.await
+ import androidx.compose.runtime.mutableStateOf
+@@ -227,30 +229,45 @@ object Share {
+         androidx.core.content.res.ResourcesCompat.getFont(ctx, if (black) R.font.kufi_black else R.font.kufi_bold) ?: Typeface.DEFAULT_BOLD
+     } catch (e: Throwable) { Typeface.DEFAULT_BOLD }
+ 
+-    // رقم قصير للفيلم (qn): لو مفيش، ناخده من عدّاد واحد في معاملة ذرّية.
+-    // قبل كده كان "أكبر رقم موجود + 1" على الجهاز: جهازين بياخدوا نفس الرقم في نفس اللحظة
+-    // لو حصلوا في نفس الوقت، والرقم بيتكرر والـ QR بيشاور على الفيلم الغلط.
+-    suspend fun ensureQn(id: String): Long {
+-        val titles = Repo.db.collection("titles")
+-        val ref = titles.document(id)
+-        val cur = (ref.get().await().get("qn") as? Number)?.toLong() ?: 0L
+-        if (cur > 0L) return cur
+-        val ctr = Repo.db.collection("config").document("qn")
+-        // بذرة مرة واحدة من أكبر رقم مستخدم، وبعدها العدّاد هو المصدر الوحيد
+-        if (!ctr.get().await().exists()) {
+-            val top = titles.orderBy("qn", com.google.firebase.firestore.Query.Direction.DESCENDING).limit(1).get().await()
+-            val max = top.documents.firstOrNull()?.let { (it.get("qn") as? Number)?.toLong() } ?: 0L
+-            runCatching { ctr.set(mapOf("next" to max), com.google.firebase.firestore.SetOptions.merge()).await() }
++    // رقم الفيلم القصير من غير Firestore. المصدر الوحيد للرقم هو خريطة الأرقام المنشورة
++    // /cat/qn.json (بتتبني في الكتالوج من tools/cat_qn.mjs). الرقم اللي في الخريطة بيتاخد زي ما هو
++    // مهما كان أصله، فاللي ليه رقم عمره ما بيتغيّر، ومفيش عدّاد تاني يبدأ من الأول لو رجع Firestore.
++    // لو الفيلم لسه من غير رقم في الخريطة منرجّعش رقم خالص: الرابط الطويل شغال، وأول ما الكتالوج
++    // ينشر الرقم الرابط القصير يبقى شغال لوحده.
++    private var qnMap: Map<Long, String> = emptyMap()
++    private var qnAt = 0L
++
++    private suspend fun qnMapNow(): Map<Long, String> {
++        val base = site().trimEnd('/')
++        if (base.isBlank()) return emptyMap()
++        val now = System.currentTimeMillis()
++        if (qnMap.isNotEmpty() && now - qnAt < 10 * 60_000L) return qnMap
++        val r = runCatching {
++            Http.call("GET", "$base/cat/qn.json?x=$now", mapOf("Cache-Control" to "no-cache"))
++        }.getOrNull()
++        if (r == null || r.code != 200) return qnMap
++        val o = runCatching { JSONObject(r.body).optJSONObject("qn") }.getOrNull() ?: return qnMap
++        val m = HashMap<Long, String>()
++        for (k in o.keys()) {
++            val n = k.toLongOrNull() ?: continue
++            val e = o.optJSONObject(k) ?: continue
++            val id = e.optString("id")
++            if (id.isNotBlank()) m[n] = id
+         }
+-        return Repo.db.runTransaction { tx ->
+-            val mine = (tx.get(ref).get("qn") as? Number)?.toLong() ?: 0L
+-            if (mine > 0L) mine else {
+-                val next = ((tx.get(ctr).get("next") as? Number)?.toLong() ?: 0L) + 1L
+-                tx.set(ctr, mapOf("next" to next), com.google.firebase.firestore.SetOptions.merge())
+-                tx.update(ref, "qn", next)
+-                next
+-            }
+-        }.await()
++        if (m.isNotEmpty()) { qnMap = m; qnAt = now }
++        return qnMap
++    }
++
++    // id الفيلم -> رقمه القصير المنشور (0 = مفيش رقم منشور لسه)
++    suspend fun qnOf(id: String): Long {
++        if (id.isBlank()) return 0L
++        return qnMapNow().entries.firstOrNull { it.value == id }?.key ?: 0L
++    }
++
++    // رقم قصير -> id الفيلم (لينك مرقّم داخل التطبيق، من غير Firestore)
++    suspend fun idForQn(n: Long): String? {
++        if (n <= 0L) return null
++        return qnMapNow()[n]
+     }
+ 
+     // QR نظيف للطباعة والريلز: مربعات سوداء، تصحيح أخطاء M، هامش 4 وحدات، من غير تدرج ولا لوجو.
+@@ -358,7 +375,8 @@ fun QrDialog(t: Title, onDismiss: () -> Unit) {
+     var failed by remember(t.id) { mutableStateOf(false) }
+     androidx.compose.runtime.LaunchedEffect(t.id) {
+         if (qn <= 0L) {
+-            try { qn = Share.ensureQn(t.id) } catch (e: Throwable) { failed = true }
++            qn = try { Share.qnOf(t.id) } catch (e: Throwable) { 0L }
++            if (qn <= 0L) failed = true
+         }
+     }
+     val link = remember(t.id, qn, failed, t.poster, t.name, Share.site()) {
+@@ -382,7 +400,7 @@ fun QrDialog(t: Title, onDismiss: () -> Unit) {
+                     Text(link, fontSize = 12.sp, color = C.Muted)
+                     if (failed) {
+                         Spacer(Modifier.height(6.dp))
+-                        Text("⚠ تعذّر تعيين رقم قصير (لازم دخول الإدارة). ده الرابط الطويل.", color = C.Red, fontSize = 12.sp)
++                        Text("⚠ رقم الفيلم القصير لسه مش منشور، فالرابط الطويل هو اللي شغال دلوقت. الرقم بيتنشر مع تحديث الكتالوج.", color = C.Red, fontSize = 12.sp)
+                     }
+                     if (t.qrOff || Ctl.qrOff) {
+                         Spacer(Modifier.height(6.dp))
+@@ -411,7 +429,9 @@ fun QrDialog(t: Title, onDismiss: () -> Unit) {
+ @Composable
+ fun PlayerWatermark(titleId: String, modifier: Modifier = Modifier, sizeDp: Int = Share.wmSize(), qn: Long = 0L) {
+     val ctx = LocalContext.current
+-    val link = remember(titleId, qn, Share.site()) { Share.postLink(titleId, qn = qn) }
++    var qnNow by remember(titleId, qn) { mutableStateOf(qn) }
++    LaunchedEffect(titleId, qn) { if (qnNow <= 0L) qnNow = runCatching { Share.qnOf(titleId) }.getOrDefault(0L) }
++    val link = remember(titleId, qnNow, Share.site()) { Share.postLink(titleId, qn = qnNow) }
+     if (link.isBlank()) return
+     val bmp = remember(titleId) {
+         Share.cleanQr(ctx, link, Share.caption(), null, true, 520) ?: Share.qrBitmap(link, Share.appLogo(ctx), 400)
+diff --git a/app/src/main/java/com/filmko/app/Repo.kt b/app/src/main/java/com/filmko/app/Repo.kt
+index d2cb8b7..82105df 100644
+--- a/app/src/main/java/com/filmko/app/Repo.kt
++++ b/app/src/main/java/com/filmko/app/Repo.kt
+@@ -123,9 +123,15 @@ object Repo {
+     }
+ 
+     /** رقم العمل (qn) -> معرّف الوثيقة. للينك المرقّم: https://<host>/3 أو /3.jpg */
+-    suspend fun byQn(n: Long): String? = try {
+-        db.collection("titles").whereEqualTo("qn", n).limit(1).get().await().documents.firstOrNull()?.id
+-    } catch (_: Exception) { null }
++    // المصدر الأول Firestore، وبعده خريطة الأرقام المنشورة /cat/qn.json — نفس الخريطة اللي الـQR بيستخدمها،
++    // فالرقم بيفتح نفس الفيلم سواء Firestore شغال أو مقفول.
++    suspend fun byQn(n: Long): String? {
++        val fromDb = try {
++            db.collection("titles").whereEqualTo("qn", n).limit(1).get().await().documents.firstOrNull()?.id
++        } catch (_: Exception) { null }
++        if (fromDb != null) return fromDb
++        return runCatching { Share.idForQn(n) }.getOrNull()
++    }
+ 
+     // منشور قديم مش ضمن أول دفعة (يُستخدم لفتحه من QR)
+     fun ensureTitle(id: String) {
+diff --git a/app/src/main/java/com/filmko/app/Sources.kt b/app/src/main/java/com/filmko/app/Sources.kt
+index 8973c68..97a2fc9 100644
+--- a/app/src/main/java/com/filmko/app/Sources.kt
++++ b/app/src/main/java/com/filmko/app/Sources.kt
+@@ -109,7 +109,12 @@ object Sources {
+             } catch (e: Exception) {
+             }
+         }
+-        // مصادر النسخ الاحتياطي ليها نسخة على الجهاز: لو القاعدة ضاعت أو اتبدّلت، الاستعادة تفضل شغالة
++        // النسخ الاحتياطي: الوركر أولًا (مش محتاج فايرستور خالص)، وبعده القاعدة، وبعده نسخة الجهاز
++        try {
++            val wr = SrcRemote.get()
++            val wl = wr?.mapNotNull { parseSrc(it) }.orEmpty()
++            if (wl.isNotEmpty()) m[BACKUP] = Chain(wl, 1, 0)
++        } catch (_: Exception) {}
+         if (m[BACKUP] == null || m[BACKUP]!!.items.isEmpty()) loadLocalBackup()?.let { m[BACKUP] = it }
+         chains.value = chains.value + m
+         try { Vault.pullPass() } catch (_: Exception) {}
+@@ -159,6 +164,14 @@ object Sources {
+ 
+     suspend fun save(svc: String) {
+         if (svc == BACKUP) saveLocalBackup()
++        // النسخ الاحتياطي بيتحفظ على الوركر (المصدر). القاعدة بتبقى مرآة: بتتكتب لو ردّت، وفشلها مش فشل للحفظ
++        if (svc == BACKUP) {
++            val r = runCatching { SrcRemote.put(items(BACKUP)) }.getOrNull()
++            if (r != null && r.startsWith("✓")) {
++                runCatching { withTimeoutOrNull(15_000L) { Repo.db.collection("secrets").document(docName(svc)).set(bodyFor(svc)).await() } }
++                return
++            }
++        }
+         val body = bodyFor(svc)
+         withTimeoutOrNull(15_000L) {
+             Repo.db.collection("secrets").document(docName(svc)).set(body).await()

@@ -1,0 +1,42 @@
+name: hf-mirror
+run-name: hf-mirror ${{ inputs.ids }}
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "space separated title ids (empty = tools/hf_queue.txt)"
+        required: false
+        default: ""
+  push:
+    paths:
+      - "tools/hf_queue.txt"
+permissions:
+  contents: write
+concurrency:
+  group: hf-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --quiet huggingface_hub
+      - name: probe the token
+        run: python3 -c "import os;from huggingface_hub import HfApi;print('hf user:', HfApi(token=os.environ['HF_TOKEN']).whoami().get('name'))"
+      - name: mirror to HF
+        run: python3 tools/hf_mirror.py ${{ inputs.ids }}
+      - name: commit the link map
+        if: always()
+        run: |
+          git config user.name "hf-mirror"; git config user.email "hf-mirror@local"
+          git add tools/k_mirror_fix.json
+          git diff --cached --quiet && { echo "no change"; exit 0; }
+          git commit -qm "hf-mirror: HuggingFace urls first in the mirror map"
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 4; done

@@ -1,0 +1,58 @@
+From 2d72dad02903ba1a649992274d81d26316293354 Mon Sep 17 00:00:00 2001
+From: filmko <dev@filmko.app>
+Date: Mon, 7 Dec 2026 09:48:26 +0200
+Subject: [PATCH] akwam card: own 3-minute workflow, local 3-minute timer with
+ the reason and a retry, never spins
+
+---
+ app/src/main/java/com/filmko/app/Guards.kt | 27 ++++++++++++++++++++--
+ 1 file changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/com/filmko/app/Guards.kt b/app/src/main/java/com/filmko/app/Guards.kt
+index 62d85f8..720e12c 100644
+--- a/app/src/main/java/com/filmko/app/Guards.kt
++++ b/app/src/main/java/com/filmko/app/Guards.kt
+@@ -83,7 +83,8 @@ object AkwamGuard {
+         )
+         if (!r.startsWith("✓")) return r
+         // الحارس بيدوّر في TMDb فورًا (ولو الطلب ما وصلش، المراقب على السيرفر بيلقطه خلال 5 دقايق)
+-        VidLink.dispatch("akwam.yml", mapOf("mode" to "card"))
++        // بحث الكارت له ووركفلو لوحده بمهلة 3 دقايق ومجموعة تزامن خاصة: ما يقفش ورا مسح طويل
++        VidLink.dispatch("akwam_card.yml", mapOf("req" to q))
+         return "✓ بدوّر في TMDb: $q"
+     }
+ 
+@@ -201,7 +202,29 @@ fun AkwamNameCard() {
+         val req = (m["nameReq"] as? String).orEmpty()
+         val st = (m["nameState"] as? String).orEmpty()
+         if (req.isNotBlank()) Text("آخر طلب: $req", fontSize = 11.sp, color = C.Muted)
+-        if (st == "search") Text("بدوّر في TMDb…", fontSize = 12.sp, color = C.Muted)
++        // لو الخادم ما ردّش في 3 دقايق: الكارت بيقف وبيقول السبب، وفيه زرار يعيد الطلب
++        var stuck by remember(m["nameAt"]) { mutableStateOf(false) }
++        androidx.compose.runtime.LaunchedEffect(m["nameAt"]) {
++            stuck = false
++            if ((m["nameState"] as? String) == "search") {
++                kotlinx.coroutines.delay(180_000L)
++                if ((AkwamGuard.cfg.value["nameState"] as? String) == "search") stuck = true
++            }
++        }
++        if (st == "search" && !stuck) Text("بدوّر في TMDb…", fontSize = 12.sp, color = C.Muted)
++        if (st == "search" && stuck) {
++            Text("الخادم ما ردّش — الطلب اتأخر أكتر من 3 دقايق", fontSize = 12.sp, color = C.Red)
++            Text("آخر رد: " + AkwamGuard.lastLine(), fontSize = 11.sp, color = C.Muted)
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                GhostButton("جرّب تاني", { scope.launch { msg = AkwamGuard.ask(name); stuck = false } }, h = 34.dp)
++            }
++        }
++        if (st == "failed") {
++            Text("الطلب ما كملش: " + ((m["lastNote"] as? String).orEmpty().ifBlank { "من غير سبب مسجّل" }), fontSize = 12.sp, color = C.Red)
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                GhostButton("جرّب تاني", { scope.launch { msg = AkwamGuard.ask(name) } }, h = 34.dp)
++            }
++        }
+         if (st == "pick") {
+             Text("اختار العمل الصح:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+             for (cd in AkwamGuard.cards()) {
+-- 
+2.34.1
+

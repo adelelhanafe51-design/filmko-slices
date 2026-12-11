@@ -1,0 +1,93 @@
+name: fleet probe
+run-name: fleet probe (real write test per token - status codes only)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      A: ${{ secrets.GH_PAT }}
+      RD1: ${{ secrets.GH_RD1 }}
+      RD2: ${{ secrets.GH_RD2 }}
+      RD3: ${{ secrets.GH_RD3 }}
+      XTRA: ${{ secrets.GH_EXTRA }}
+      F_MOSTAFA: ${{ secrets.FLEET_TOKEN_MOSTAFA }}
+      M_ANY: ${{ secrets.MOSTAFA_TOKEN }}
+      F_ADELEL: ${{ secrets.FLEET_TOKEN_ADELEL }}
+      F_FLKRUN: ${{ secrets.FLEET_TOKEN_FLKRUN }}
+      F_FLKRUN4: ${{ secrets.FLEET_TOKEN_FLKRUN4 }}
+      NEW: ${{ secrets.FLEET_NEW_TOK }}
+    steps:
+      - name: worker pool shape (no token values)
+        env:
+          A: ${{ secrets.GH_PAT }}
+        run: |
+          set -u
+          code=$(curl -s -o /tmp/pool.json -w '%{http_code}' --max-time 20 -H "Authorization: Bearer ${A:-}" "https://filmko-cron.maser0000000.workers.dev/pool-read")
+          echo "pool-read http=$code bytes=$(stat -c %s /tmp/pool.json 2>/dev/null || echo 0)"
+          python3 - <<'PY' || cat /tmp/pool.json | head -c 300
+          import json
+          d=json.load(open('/tmp/pool.json'))
+          print('top-level type', type(d).__name__)
+          if isinstance(d,dict):
+              print('keys', list(d)[:10])
+              rows=d.get('rows')
+              print('rows type', type(rows).__name__)
+              if isinstance(rows,list):
+                  print('rows count', len(rows))
+                  for r in rows[:12]:
+                      if isinstance(r,dict):
+                          print(' row', {k:(('<len %d>'%len(v)) if k.upper() in ('TOKEN','CHAT') else v) for k,v in r.items() if k.upper() in ('ID','KIND','NAME','ACC','REPO','ON','TOKEN','CHAT')})
+                          for k,v in r.items():
+                              if isinstance(v,str):
+                                  looks_tok = any(p in k.lower() for p in ('tok','key','pat','secret','auth'))
+                                  print('   ',k,'= <str len %d>%s'%(len(v),' TOKENLIKE' if looks_tok else ' '+v[:40]))
+                              else:
+                                  print('   ',k,'=',v)
+                      else:
+                          print(' row type', type(r).__name__, '<len %d>'%len(str(r)))
+              for k,v in d.items():
+                  if k!='rows':
+                      print('meta',k,'=',(list(v)[:10] if isinstance(v,dict) else v))
+          elif isinstance(d,list):
+              print('list count', len(d))
+              for r in d[:12]:
+                  if isinstance(r,dict):
+                      t=r.get('token') or ''
+                      print(' row', r.get('owner') or r.get('repo'), 'kind=',r.get('kind'), 'on=',r.get('on'), 'token_len=',len(t))
+          PY
+      - name: who can write where
+        run: |
+          set -u
+          probe() {
+            tok="${1:-}"; label="$2"; repo="$3"
+            [ -n "$tok" ] || { echo "$label: EMPTY"; return 0; }
+            lg=$(GH_TOKEN="$tok" gh api user -q .login 2>/dev/null) || lg="INVALID"
+            echo "$label login=$lg target=$repo"
+            [ "$lg" = "INVALID" ] && return 0
+            name=".probe-$(date +%s)-$RANDOM.txt"
+            body=$(printf '{"message":"probe","content":"%s"}' "$(printf ok | base64)")
+            put=$(GH_TOKEN="$tok" gh api -X PUT "repos/$repo/contents/$name" -f message=probe -f content="$(printf ok | base64)" -q .content.sha 2>/dev/null) || put=""
+            if [ -n "$put" ]; then
+              echo "   WRITE OK ($repo) -> deleting probe"
+              GH_TOKEN="$tok" gh api -X DELETE "repos/$repo/contents/$name" -f message=cleanup -f sha="$put" >/dev/null 2>&1 && echo "   probe deleted"
+            else
+              code=$(GH_TOKEN="$tok" gh api "repos/$repo" -q '.permissions.push' 2>/dev/null || echo "no-access")
+              echo "   WRITE FAILED (push=$code)"
+            fi
+          }
+          probe "${A:-}" GH_PAT aaaaaaaaaaaaaana-tech/filmko-jobs
+          probe "${F_ADELEL:-}" FLEET_TOKEN_ADELEL adelelhanafe51-design/filmko-pipeline
+          probe "${F_MOSTAFA:-}" FLEET_TOKEN_MOSTAFA mostafaahmed-gif/filmko-pipeline
+          probe "${F_FLKRUN:-}" FLEET_TOKEN_FLKRUN flkrun-k7q2m/filmko-pipeline
+          probe "${F_FLKRUN4:-}" FLEET_TOKEN_FLKRUN4 flkrun-p4w8x/filmko-slices
+          probe "${NEW:-}" FLEET_NEW_TOK ahmedsalahes-byte/filmko-pipeline
+          probe "${NEW:-}" FLEET_NEW_TOK_own_alt aaaaaaaaaaaaaana-tech/filmko-jobs
+          probe "${M_ANY:-}" MOSTAFA_TOKEN mostafaahmed-gif/filmko-pipeline
+          probe "${RD1:-}" GH_RD1 aaaaaaaaaaaaaana-tech/filmko-jobs
+          probe "${RD2:-}" GH_RD2 aaaaaaaaaaaaaana-tech/filmko-jobs
+          probe "${RD3:-}" GH_RD3 aaaaaaaaaaaaaana-tech/filmko-jobs
+          i=0; IFS=';'; for t in ${XTRA:-}; do i=$((i+1)); probe "$t" "GH_EXTRA#$i" aaaaaaaaaaaaaana-tech/filmko-jobs; done

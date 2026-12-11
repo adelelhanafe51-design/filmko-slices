@@ -1,0 +1,40 @@
+name: backup server
+run-name: backup server (runs on this repo's runners, passphrase unsealed from the app)
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  b:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GH_PAT: ${{ secrets.GH_PAT }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SA }}
+      BACKUP_REPO: aaaaaaaaaaaaaana-tech/filmko-backup
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: unseal the passphrase the app wrote
+        run: node tools/unseal_bkpass.js
+      - name: run the backup (Firestore first, static catalog when it 429s)
+        run: |
+          set -u
+          git clone -q "https://x-access-token:$GH_PAT@github.com/$BACKUP_REPO.git" /tmp/bk
+          cp tools/bk_static_backup.js /tmp/bk/backup.js
+          cd /tmp/bk && npm install --no-audit --no-fund --silent
+          node backup.js
+      - name: commit the archive and the status
+        if: always()
+        run: |
+          set -u
+          cd /tmp/bk || exit 0
+          git config user.name "filmko-backup"
+          git config user.email "backup@users.noreply.github.com"
+          git add -A backups
+          git diff --cached --quiet || git commit -qm "backup $(date -u +%F-%H%M)"
+          git push -q || true
+          echo "--- status.json ---"
+          cat backups/status.json 2>/dev/null | head -c 500 || true

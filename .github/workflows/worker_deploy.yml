@@ -1,0 +1,108 @@
+name: worker deploy
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: deploy worker
+        working-directory: worker-cron
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          # the token can deploy but cannot read account memberships, which is the lookup wrangler does
+          # when no account is pinned. Pinning it skips that call, so the deploy never depends on it.
+          CLOUDFLARE_ACCOUNT_ID: 03f0c72aa6bcf6f094357d84e6429953
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@3 deploy 2>&1 | sed 's/[A-Za-z0-9_-]\{30,\}/[redacted]/g' | tail -20
+      # A deploy replaces the script's bindings: every secret the code reads must be re-applied here, or the
+      # panel opens with "الوركر ناقصه إعداد: EXT_TARGETS" and the mirror list looks empty (07 Dec).
+      # قائمة مصادر النسخ الاحتياطي بقت على الوركر (KV src_backup) بدل فايرستور. البذرة بتتكوّن هنا من
+      # توكن المستودع نفسه، فالقيمة ما بتعديش على أي شات ولا على أي ملف: بتتولد جوه الـrunner وبتتحط
+      # كسر من أسرار الوركر. الشاشة بتقرا من الوركر، وفايرستور بيبقى مرآة بس.
+      - name: compose the backup source list (Worker secret SRC_BACKUP)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT: 03f0c72aa6bcf6f094357d84e6429953
+          BK_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          set -eu
+          [ -n "${BK_TOKEN:-}" ] || { echo "GH_PAT is empty"; exit 1; }
+          python3 -c "import json,os; print(json.dumps([{'id':'bk-main','name':'aaaaaaaaaaaaaana-tech','key':os.environ['BK_TOKEN'],'extra':{'repo':'aaaaaaaaaaaaaana-tech/filmko-backup'},'enabled':True}]))" > /tmp/src_backup.json
+          jq -n --arg n SRC_BACKUP --rawfile t /tmp/src_backup.json '{name:$n,text:$t,type:"secret_text"}' \
+            | curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+                --data-binary @- "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/filmko-cron/secrets" \
+            | jq -e '.success' >/dev/null && echo "SRC_BACKUP set (rows: 1)"
+          rm -f /tmp/src_backup.json
+      # نفس فكرة SRC_BACKUP: مفاتيح الأسطول اللي الوركر بيقراها (POOL_ENV_KEYS) بتتزرع من أسرار
+      # المستودع نفسه، والقيمة ما بتعديش على شات ولا ملف. المفاتيح الفاضية بتتخطى بتسجيل، مش بتفشّل
+      # النشر، عشان سر ناقص في المستودع ما يوقفش الوركر.
+      - name: seed the fleet keys the pool reads (GH_RD*, GH_*, FLEET_*)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT: 03f0c72aa6bcf6f094357d84e6429953
+          GH_RD1: ${{ secrets.GH_RD1 }}
+          GH_RD2: ${{ secrets.GH_RD2 }}
+          GH_RD3: ${{ secrets.GH_RD3 }}
+          GH_EXTRA: ${{ secrets.GH_EXTRA }}
+          GH_FLEET: ${{ secrets.GH_FLEET }}
+          GH_FLEET_ADMIN: ${{ secrets.GH_FLEET_ADMIN }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          MOSTAFA_TOKEN: ${{ secrets.MOSTAFA_TOKEN }}
+          FLEET_TOKEN_MOSTAFA: ${{ secrets.FLEET_TOKEN_MOSTAFA }}
+          FLEET_TOKEN_ADELEL: ${{ secrets.FLEET_TOKEN_ADELEL }}
+          FLEET_TOKEN_FLKRUN: ${{ secrets.FLEET_TOKEN_FLKRUN }}
+          FLEET_TOKEN_FLKRUN2: ${{ secrets.FLEET_TOKEN_FLKRUN2 || secrets.FLEET_TOKEN_FLKRUN4 }}
+        run: |
+          set -u
+          for n in GH_RD1 GH_RD2 GH_RD3 GH_EXTRA GH_FLEET GH_FLEET_ADMIN GH_PAT MOSTAFA_TOKEN \
+                   FLEET_TOKEN_MOSTAFA FLEET_TOKEN_ADELEL FLEET_TOKEN_FLKRUN FLEET_TOKEN_FLKRUN2; do
+            v=$(printenv "$n" || true)
+            if [ -z "$v" ]; then echo "$n: repo secret empty - skipped"; continue; fi
+            jq -n --arg n "$n" --arg t "$v" '{name:$n,text:$t,type:"secret_text"}' \
+              | curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+                  --data-binary @- "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/filmko-cron/secrets" \
+              | jq -e '.success' >/dev/null && echo "$n set"
+          done
+      # إجابة السؤال المهم: كل توكن بيخص مين وهل يقدر يكتب فعلًا؟ أكواد حالة وأسماء حسابات بس، مفيش قيمة توكن
+      - name: what each token actually is
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          GH_RD1: ${{ secrets.GH_RD1 }}
+          GH_EXTRA: ${{ secrets.GH_EXTRA }}
+          GH_FLEET: ${{ secrets.GH_FLEET }}
+          GH_FLEET_ADMIN: ${{ secrets.GH_FLEET_ADMIN }}
+          FLEET_TOKEN_MOSTAFA: ${{ secrets.FLEET_TOKEN_MOSTAFA }}
+          FLEET_TOKEN_ADELEL: ${{ secrets.FLEET_TOKEN_ADELEL }}
+          FLEET_TOKEN_FLKRUN: ${{ secrets.FLEET_TOKEN_FLKRUN }}
+        run: |
+          set -u
+          for n in GH_TOKEN GH_RD1 GH_EXTRA GH_FLEET GH_FLEET_ADMIN FLEET_TOKEN_MOSTAFA FLEET_TOKEN_ADELEL FLEET_TOKEN_FLKRUN; do
+            v=$(printenv "$n" || true)
+            if [ -z "$v" ]; then echo "$n: EMPTY"; continue; fi
+            lg=$(curl -s -H "Authorization: Bearer $v" https://api.github.com/user | jq -r '.login // "INVALID"' 2>/dev/null)
+            if [ "$lg" = "INVALID" ]; then echo "$n: INVALID (401)"; continue; fi
+            echo "$n: login=$lg"
+            for r in aaaaaaaaaaaaaana-tech/filmko-backup aaaaaaaaaaaaaana-tech/filmko-jobs; do
+              push=$(curl -s -H "Authorization: Bearer $v" "https://api.github.com/repos/$r" | jq -r 'if .permissions then (.permissions.push|tostring) else ("http " + (.status|tostring)) end' 2>/dev/null)
+              echo "   $r push=$push"
+            done
+          done
+      - name: restore the worker secrets the code needs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT: 03f0c72aa6bcf6f094357d84e6429953
+          EXT_TARGETS: ${{ secrets.WORKER_EXT_TARGETS }}
+          GITLAB_TOKEN: ${{ secrets.WORKER_GITLAB_TOKEN }}
+        run: |
+          set -eu
+          for n in EXT_TARGETS GITLAB_TOKEN; do
+            v=$(printenv "$n" || true)
+            [ -n "$v" ] || { echo "repo secret WORKER_$n is empty"; exit 1; }
+            jq -n --arg n "$n" --arg t "$v" '{name:$n,text:$t,type:"secret_text"}' \
+              | curl -sS -X PUT -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" \
+                  --data-binary @- "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/filmko-cron/secrets" \
+              | jq -e '.success' >/dev/null && echo "$n restored"
+          done

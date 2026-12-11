@@ -1,0 +1,75 @@
+name: app compile check
+run-name: app compile check ${{ inputs.sha }} (no publish)
+# Compile-only: applies a patch series (git am) to a public filmko-source commit and builds it with the
+# same gradle + release-keystore path the real build uses. It publishes NOTHING: no release, no version
+# bump, no minCode change, no APK upload, no hosting change. The only artifact is the build log.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: filmko-source commit to apply the patch on
+        required: true
+        default: "26062d11"
+      patch:
+        description: patch file under tools/ (git am mailbox)
+        required: false
+        default: "tools/tokens_ui_26062d11.patch"
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: clone the public source at the given commit and apply the patch series
+        run: |
+          set -eu
+          git clone --filter=blob:none https://github.com/adelelhanafe51-design/filmko-source.git src
+          cd src
+          git checkout -q "${{ inputs.sha }}"
+          git log -1 --format='base %h %s'
+          if [ -n "${{ inputs.patch }}" ]; then
+            git -c user.name=compile-check -c user.email=check@filmko.app am --3way "$GITHUB_WORKSPACE/${{ inputs.patch }}"
+            git log --oneline -4
+          else
+            echo "no patch: compiling the commit as it is"
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: build (compile only, log kept, apk thrown away)
+        working-directory: src
+        env:
+          KS_B64: ${{ secrets.KS_B64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: |
+          set -u
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          printf '%s' "$KS_B64" | base64 -d > /tmp/ks.p12
+          printf '%s' "$SEAL_KEY" > /tmp/seal.key
+          ALIAS=$(keytool -list -keystore /tmp/ks.p12 -storetype PKCS12 -storepass "$KS_PASS" 2>/dev/null | grep -i "PrivateKeyEntry" | head -1 | cut -d, -f1)
+          echo "alias found: $([ -n "$ALIAS" ] && echo yes || echo no)"
+          set +e
+          KEYSTORE_PATH=/tmp/ks.p12 KEYSTORE_PASSWORD="$KS_PASS" KEY_ALIAS="$ALIAS" KEY_PASSWORD="$KS_PASS" SEAL_KEY_FILE=/tmp/seal.key \
+            gradle assembleRelease --no-daemon --stacktrace -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m" > /tmp/g.log 2>&1
+          rc=$?
+          set -e
+          echo "gradle rc=$rc"
+          grep -E "^e: |^w: .*\.kt|error:|FAILURE:|What went wrong" /tmp/g.log | head -60 || true
+          tail -15 /tmp/g.log || true
+          rm -rf app/build/outputs/apk || true
+          echo "rc=$rc" > /tmp/rc.txt
+          cp /tmp/g.log "$GITHUB_WORKSPACE/build.log"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compile-log
+          path: build.log
+          retention-days: 3

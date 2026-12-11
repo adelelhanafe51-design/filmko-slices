@@ -1,0 +1,8 @@
+2026-12-07T06:50:26.9430000Z Evaluating mirror.if
+2026-12-07T06:50:26.9430000Z Evaluating: success()
+2026-12-07T06:50:26.9430000Z Result: true
+2026-12-07T06:50:26.9450000Z Requested labels: ubuntu-latest
+2026-12-07T06:50:26.9450000Z Job defined at: aaaaaaaaaaaaaana-tech/filmko-jobs/.github/workflows/gitlab_mirror.yml@refs/heads/main
+2026-12-07T06:50:26.9450000Z Waiting for a runner to pick up this job...
+2026-12-07T06:50:27.1380000Z Job is waiting for a hosted runner to come online.
+2026-12-07T06:50:27.1390000Z Job is about to start running on the hosted runner: GitHub Actions 1000008222

@@ -1,0 +1,101 @@
+name: meta-slice
+run-name: meta-slice ${{ inputs.from }}-${{ inputs.to }} x${{ inputs.jobs }}
+# Feeds the guard from tools/items_meta.tsv (title/year/kind/download pages already resolved, plus the section
+# joined from the listing scan). MODE=meta skips fetching the work page and goes straight to best-quality
+# selection, TMDb, the catalog document and the queue. Nothing here publishes; fetch.yml does that.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: first data row of tools/items_meta.tsv (1-based, header excluded)
+        required: true
+      to:
+        description: last data row (inclusive)
+        required: true
+      jobs:
+        description: parallel slices (GitHub allows 20 concurrent jobs per account)
+        required: false
+        default: "6"
+      budget:
+        description: minutes of work per slice
+        required: false
+        default: "60"
+permissions:
+  contents: write
+  actions: write
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ranges: ${{ steps.p.outputs.ranges }}
+    steps:
+      - id: p
+        shell: bash
+        env:
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          a = int(os.environ["FROM"]); b = int(os.environ["TO"]); n = max(1, int(os.environ["JOBS"]))
+          total = b - a + 1
+          step = -(-total // n)
+          out = []; s = a
+          while s <= b:
+              e = min(b, s + step - 1); out.append([s, e]); s = e + 1
+          print("ranges=" + json.dumps(out))
+          PY
+  slice:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        range: ${{ fromJson(needs.plan.outputs.ranges) }}
+    env:
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      GH_EXTRA: ${{ secrets.GH_EXTRA }}
+      SRC: akwam
+      MODE: meta
+      META_FILE: tools/items_meta_dls.tsv
+      META_FAST: "1"
+      MAX_ITEMS: "200"
+      FETCH_CAP: "600"
+      BUDGET_MIN: ${{ inputs.budget }}
+      SLICE_A: ${{ matrix.range[0] }}
+      SLICE_B: ${{ matrix.range[1] }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: guard from prepared metadata
+        shell: bash
+        run: |
+          set +e
+          echo "meta slice $SLICE_A-$SLICE_B"
+          bash tools/accts.sh || true
+          timeout -k 15 4200 python3 tools/akwam.py 2>&1 | tail -400
+      - name: keep the dedupe and skip ledgers
+        if: always()
+        run: |
+          set +e
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add state/srckeys.tsv state/skipped.tsv tools/redo_queue.tsv state/queue.tsv 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -qm "meta-slice $SLICE_A-$SLICE_B: ledgers + queue" || true
+            for i in 1 2 3; do
+              git fetch -q origin main || true
+              git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+              git push -q origin HEAD:main && break || sleep $((i * 2))
+            done
+          fi

@@ -1,0 +1,69 @@
+name: storage-care
+run-name: storage-care ${{ inputs.dry_run && '(dry)' || '(live)' }}
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'true = probe and report only, no uploads, no writes, no pruning'
+        type: boolean
+        default: true
+      only:
+        description: 'one video id (optional)'
+        type: string
+        default: ''
+      enforce:
+        description: 'true = actually prune copies over a provider cap'
+        type: boolean
+        default: false
+concurrency:
+  group: storage-care
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  care:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EXT_TARGETS: ${{ secrets.EXT_TARGETS }}
+      EXT_DROP: gitlab,mediafire
+      EXT_EXTRA: |
+        telegram|telegram|${{ secrets.TG_BOT_TOKEN }}|${{ secrets.TG_CHAT_ID }}
+        telegram|telegram|${{ secrets.TG_BOT_TOKEN_2 }}|${{ secrets.TG_CHAT_ID }}
+        telegram|telegram|${{ secrets.TG_BOT_TOKEN_3 }}|${{ secrets.TG_CHAT_ID }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      CARE_CAPS: '{"pixeldrain":2000,"hf":2000,"kdrive":500,"telegram":1000}'
+      CARE_FLOOR: '2'
+      CARE_ENFORCE: ${{ inputs.enforce && '1' || '0' }}
+      CARE_BIG_PROVIDERS: 'pixeldrain,hf,telegram'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python3 -m pip install --quiet pyjwt cryptography huggingface_hub
+      - name: storage care
+        shell: bash
+        run: |
+          args=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then args="--dry"; fi
+          if [ -n "${{ inputs.only }}" ]; then args="$args --only ${{ inputs.only }}"; fi
+          # self-heal, bounded: one automatic retry after 30 minutes, only for a transient failure.
+          # exit 3 means the credential was refused or unreadable - retrying that is half an hour wasted,
+          # so it stops there. After two attempts the run ends and says it failed twice.
+          attempt=1
+          while :; do
+            echo "storage care attempt $attempt"
+            set +e
+            python3 tools/storage_care.py $args
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then echo "storage care ok on attempt $attempt"; exit 0; fi
+            if [ "$rc" -eq 3 ]; then echo "storage care stopped: credential refused (rc=3), not retrying"; exit 3; fi
+            if [ "$attempt" -ge 2 ]; then echo "storage care failed twice (rc=$rc) - giving up until the next run"; exit "$rc"; fi
+            attempt=$((attempt + 1))
+            echo "transient failure rc=$rc - retrying in 30 minutes"
+            sleep 1800
+          done

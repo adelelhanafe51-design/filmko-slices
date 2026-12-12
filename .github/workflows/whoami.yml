@@ -1,0 +1,43 @@
+name: whoami
+# بيقول مين صاحب كل توكن (الاسم والـid بس، مش قيمة التوكن) ويرفع التقرير على HF
+# عشان نعرف مين شايل حمل الأسطول من غير ما نصرف كوتة REST على مستودع الجوبز
+on:
+  push:
+    paths: ["tools/whoami.txt"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  who:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: identify tokens (logins only)
+        env:
+          GH: ${{ secrets.GITHUB_TOKEN }}
+          MT: ${{ secrets.MIRROR_TOKEN }}
+          GP: ${{ secrets.GH_PAT }}
+          HF: ${{ secrets.HF_TOKEN }}
+          GL: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          set -u
+          out=/tmp/whoami.txt
+          : > $out
+          gh_id() { curl -s -H "Authorization: Bearer $1" https://api.github.com/user | jq -r 'if .login then .login+" id="+(.id|tostring)+" type="+(.type//"?") else "ERR "+(.message//"?") end'; }
+          rate()  { curl -s -H "Authorization: Bearer $1" https://api.github.com/rate_limit | jq -c '.resources.core'; }
+          echo "GITHUB_TOKEN: $(gh_id "$GH")" >> $out
+          echo "GITHUB_TOKEN rate: $(rate "$GH")" >> $out
+          echo "MIRROR_TOKEN: $( [ -n "${MT:-}" ] && gh_id "$MT" || echo absent )" >> $out
+          [ -n "${MT:-}" ] && echo "MIRROR_TOKEN rate: $(rate "$MT")" >> $out
+          echo "GH_PAT: $( [ -n "${GP:-}" ] && gh_id "$GP" || echo absent )" >> $out
+          [ -n "${GP:-}" ] && echo "GH_PAT rate: $(rate "$GP")" >> $out
+          echo "HF: $(curl -s -H "Authorization: Bearer ${HF:-}" https://huggingface.co/api/whoami-v2 | jq -r '.name // "ERR"')" >> $out
+          echo "GITLAB: $(curl -s -H "PRIVATE-TOKEN: ${GL:-}" https://gitlab.com/api/v4/user | jq -r 'if .username then .username+" id="+(.id|tostring) else "ERR" end')" >> $out
+          echo "MIRROR_REPO: $(curl -s -H "Authorization: Bearer ${MT:-}" https://api.github.com/repos/aaaaaaaaaaaaaana-tech/filmko-mirror | jq -r '.full_name+" perm="+(.permissions.push|tostring)')" >> $out
+          cat $out
+      - name: publish the report where it costs no GitHub quota
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install -q huggingface_hub
+          python3 -c "import os;from huggingface_hub import HfApi;HfApi(token=os.environ['HF_TOKEN']).upload_file(path_or_fileobj='/tmp/whoami.txt',path_in_repo='whoami.txt',repo_id='maser0000000/filmko-storage',repo_type='dataset');print('uploaded whoami.txt')"

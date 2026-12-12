@@ -1,0 +1,23 @@
+{
+ "verified_at": "2026-12-12T05:55:39.552Z",
+ "rule": "published = id present in live /cat/index.json OR in Firestore titles. moved.txt is a claim only.",
+ "sources": {
+  "moved": "https://api.github.com/repos/aaaaaaaaaaaaaana-tech/filmko-jobs/releases/tags/moved -> 403",
+  "static": "error:Unexpected token '<', \"\n<!doctype \"... is not valid JSON",
+  "firestore": "error:fs list titles: 429"
+ },
+ "counts": {
+  "moved_lines": 0,
+  "static_titles": 0,
+  "firestore_titles": 0,
+  "verified": 0,
+  "claimed_but_not_verified": 0,
+  "verified_missing_from_static": 0,
+  "verified_not_in_moved": 0
+ },
+ "verified": [],
+ "claimed_but_not_verified": [],
+ "verified_missing_from_static": [],
+ "verified_not_in_moved": [],
+ "rows": []
+}

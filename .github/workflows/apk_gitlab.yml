@@ -1,0 +1,40 @@
+name: apk gitlab
+run-name: apk gitlab ${{ inputs.sha }}
+# يرفع نفس الـAPK المنشور على مرآة جيت هاب إلى حزمة GitLab العامة، ويتحقق بالبايتات.
+on:
+  workflow_dispatch:
+    inputs:
+      sha: { required: true, description: "sha256 of the published APK" }
+      url: { required: false, default: "https://github.com/aaaaaaaaaaaaaana-tech/filmko-mirror/releases/download/app-latest/filmko.apk" }
+permissions:
+  contents: read
+jobs:
+  up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: download and verify the published build
+        run: |
+          set -eu
+          curl -sSL --max-time 300 -o /tmp/filmko.apk "${{ inputs.url }}"
+          A=$(sha256sum /tmp/filmko.apk | cut -d' ' -f1)
+          echo "got=$A expected=${{ inputs.sha }} size=$(stat -c%s /tmp/filmko.apk)"
+          [ "$A" = "${{ inputs.sha }}" ] || { echo "SHA MISMATCH - refusing to mirror"; exit 1; }
+      - name: upload to the gitlab generic package
+        env:
+          GL: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          set -eu
+          [ -n "${GL:-}" ] || { echo "no GITLAB_TOKEN secret"; exit 1; }
+          code=$(curl -sS -o /tmp/gl.json -w '%{http_code}' --max-time 600 \
+            --header "PRIVATE-TOKEN: $GL" --upload-file /tmp/filmko.apk \
+            "https://gitlab.com/api/v4/projects/89973972/packages/generic/filmko-apk/app-latest/filmko.apk")
+          echo "gitlab http $code"; head -c 300 /tmp/gl.json || true
+          [ "$code" = "201" ] || [ "$code" = "200" ]
+      - name: prove the public link serves this build
+        run: |
+          set -eu
+          code=$(curl -sL --max-time 300 -o /tmp/dl.apk -w '%{http_code}' "https://gitlab.com/api/v4/projects/89973972/packages/generic/filmko-apk/app-latest/filmko.apk")
+          A=$(sha256sum /tmp/dl.apk | cut -d' ' -f1)
+          echo "http=$code sha=$A expected=${{ inputs.sha }} size=$(stat -c%s /tmp/dl.apk)"
+          [ "$code" = "200" ] && [ "$A" = "${{ inputs.sha }}" ]

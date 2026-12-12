@@ -1,0 +1,71 @@
+{
+ "at": "2026-12-12T02:46:48.025681+00:00",
+ "v30": 0,
+ "v60": 0,
+ "rate_per_hour": 0,
+ "stalled": true,
+ "floor": 10,
+ "hung_min": 30,
+ "cancelled": [],
+ "queued_cancelled": [
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48921200102,
+   "name": "fetch ak6df80a493b",
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-pipeline",
+   "run": 48921189125,
+   "name": "fetch ak5cfe64ce9d",
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-videos",
+   "run": 48921205493,
+   "name": "fetch ak71c73566f4",
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-videos",
+   "run": 48921194590,
+   "name": "fetch ak6adc01eed8",
+   "code": 202
+  },
+  {
+   "repo": "adelelhanafe51-design/filmko-videos",
+   "run": 48921183601,
+   "name": "fetch ak553d794057",
+   "code": 202
+  }
+ ],
+ "redispatch": false,
+ "accounts": {
+  "aaaaaaaaaaaaaana-tech/filmko-jobs": {
+   "in_progress": 17,
+   "queued": 26,
+   "pending": 0,
+   "oldest": {
+    "run": 48920324372,
+    "name": "fetch ak4c739a3a72",
+    "age": 9
+   }
+  },
+  "adelelhanafe51-design/filmko-pipeline": {
+   "in_progress": 3,
+   "queued": 38,
+   "pending": 0,
+   "oldest": {
+    "run": 48920302502,
+    "name": "fetch ak427adb767f",
+    "age": 9
+   }
+  },
+  "adelelhanafe51-design/filmko-videos": {
+   "in_progress": 0,
+   "queued": 5,
+   "pending": 0,
+   "oldest": null
+  }
+ }
+}

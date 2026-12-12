@@ -36,18 +36,6 @@
 "src": ""
 },
 {
-"id": "akceb528bd9c",
-"name": "Eternally Yours",
-"year": "",
-"type": "series",
-"section": "ar_series",
-"tmdb": 0,
-"poster": "",
-"story": "",
-"page": "",
-"src": ""
-},
-{
 "id": "akdf4b92a6fe",
 "name": "Coward",
 "year": "",
@@ -3936,18 +3924,6 @@
 "src": "as"
 },
 {
-"id": "ak1a6428ab5f",
-"name": "Nocturne",
-"year": "2026",
-"type": "series",
-"section": "fo_series",
-"tmdb": 292741,
-"poster": "https://image.tmdb.org/t/p/w500/dQwzdwQxkONKtzzB3r4Fr9JF1Ij.jpg",
-"story": "بعدما اتضح أن إحدى ضحايا القاتل المتسلسل الشهير، \"جوريك والتر\"، لا تزال حية على عكس المتوقع، يسابق المحقق \"جونا لين\" الزمن للعثور على الشخصية الوحيدة التي لا تزال مفقودة، بينما تتخفى تلميذته \"ساغا باور\" لتنال الإجابات من القاتل شخصياً.",
-"page": "https://akwam.ss/series/5917/nocturne",
-"src": "fs"
-},
-{
 "id": "ak106c1b18e9",
 "name": "Fraggle Rock: A Holiday Gift",
 "year": "2026",
@@ -5367,19 +5343,6 @@
 "src": "fs"
 },
 {
-"id": "ak5caef6b570",
-"name": "Percy Jackson and the Olympians",
-"year": "2023",
-"type": "series",
-"section": "fo_series",
-"tmdb": 103540,
-"poster": "https://image.tmdb.org/t/p/w500/c9loCTYWZpzYBTJBvE3DtRw4DBb.jpg",
-"story": "يبحر \"بيرسي جاكسون\" إلى \"بحر الوحوش\" لإغاثة صديقه \"غروفر\" وإنقاذ المعسكر.",
-"qn": 1973,
-"page": "https://akwam.ss/series/5985/percy-jackson-and-the-olympians-الموسم-الثالث",
-"src": "fs"
-},
-{
 "id": "ak2685dab9a9",
 "name": "Dexter: Resurrection",
 "year": "2025",
@@ -5390,19 +5353,6 @@
 "story": "يستيقظ دكستر مورغان من غيبوبته ليجد هاريسون قد اختفى دون أثر. يدرك دكستر وطأة ما حمّله ابنه، فينطلق إلى مدينة نيويورك، عازمًا على العثور عليه وتصحيح الأمور. لكن طي صفحة الماضي لن يكون سهلًا. عندما يصل أنجيل باتيستا من ميامي مترو بأسئلة، يدرك دكستر أن ماضيه يلاحقه بسرعة. وبينما يشق الأب والابن طريقهما في ظلام المدينة التي لا تنام، يجدان نفسيهما في وضع أعمق مما كانا يتخيلان - وأن المخرج الوحيد هو التعاون.",
 "qn": 2070,
 "page": "https://akwam.ss/series/5916/dexter-resurrection-الموسم-الثاني",
-"src": "fs"
-},
-{
-"id": "ak14579f6894",
-"name": "Abbott Elementary",
-"year": "2021",
-"type": "series",
-"section": "fo_series",
-"tmdb": 125935,
-"poster": "https://image.tmdb.org/t/p/w500/zk2aNVIHoapdWKOcaYp7PhX9SxD.jpg",
-"story": "في هذه الكوميديا ​​​​في مكان العمل، يتم جمع مجموعة من المعلمين المتفانين والمتحمسين - ومدير أصم قليلاً - معًا في مدرسة عامة في فيلادلفيا، حيث، على الرغم من الصعوبات المكدسة ضدهم، فإنهم مصممون على مساعدة طلابهم على النجاح في الحياة. على الرغم من أن عدد هؤلاء الموظفين الحكوميين المذهلين قد يكون أقل عددًا ويعانون من نقص التمويل، إلا أنهم يحبون ما يفعلونه - حتى لو كانوا لا يحبون موقف المنطقة التعليمية الأقل من ممتاز تجاه تعليم الأطفال.",
-"qn": 2137,
-"page": "https://akwam.ss/series/5834/abbott-elementary-الموسم-السادس",
 "src": "fs"
 },
 {
@@ -5429,19 +5379,6 @@
 "story": "يجتمع \"جي دي\" و\"ترك\" معًا للمرة الأولى منذ فترة طويلة - لقد تغير الطب، وتغير المتدربون، لكن صداقتهم الودية صمدت أمام اختبار الزمن. تبحر الشخصيات الجديدة والقديمة في مياه القلب المقدس بالضحك والقلب وبعض المفاجآت على طول الطريق.",
 "qn": 2228,
 "page": "https://akwam.ss/series/5804/scrubs-الموسم-الثاني",
-"src": "fs"
-},
-{
-"id": "ak1ff554c486",
-"name": "The Kardashians",
-"year": "2022",
-"type": "series",
-"section": "fo_series",
-"tmdb": 154521,
-"poster": "https://image.tmdb.org/t/p/w500/g1U84qP4B4Y51tU0El8Y6s30KE2.jpg",
-"story": "العائلة التي تعرفها وتحبها موجودة هنا مع سلسلة جديدة تمامًا، مما يمنحهم تصريح دخول شامل إلى حياتهم. يعيد كريس وكورتني وكيم وكلوي وكيندال وكايلي الكاميرات ليكشفوا الحقيقة وراء العناوين الرئيسية. بدءًا من الضغوط الشديدة الناتجة عن إدارة أعمال تبلغ قيمتها مليارات الدولارات وحتى أوقات اللعب المضحكة والانقطاع عن المدرسة، يجلب هذا المسلسل المشاهدين إلى الحظيرة بقصة صادقة ومثيرة للاهتمام عن الحب والحياة في دائرة الضوء.",
-"qn": 2293,
-"page": "https://akwam.ss/series/5939/the-kardashians-الموسم-الثامن",
 "src": "fs"
 },
 {
@@ -5481,32 +5418,6 @@
 "story": "تتحطم طائرة على متنها فريق كرة قدم يتكون من مجموعة من اللاعبات الموهوبات، وسرعان ما تُصبح حياتهن في خطرًا كبير في قلب الحياة البرية بأونتاريو.",
 "qn": 2373,
 "page": "https://akwam.ss/series/5994/yellowjackets-الموسم-الرابع",
-"src": "fs"
-},
-{
-"id": "akfffa4c1510",
-"name": "Tulsa King",
-"year": "2022",
-"type": "series",
-"section": "fo_series",
-"tmdb": 153312,
-"poster": "https://image.tmdb.org/t/p/w500/7pPmaSMKk1VVQH0oS7tceROYcZa.jpg",
-"story": "يخرج دوايت مانفريدي، زعيم مافيا من نيويورك، من السجن بعد 25 عامًا، لكن زعيمه يرسله إلى مدينة تولسا في أوكلاهوما ليبدأ حياة جديدة بعيدًا عن نفوذه السابق. هناك، يشكّل دوايت فريقًا من أشخاص غير متوقعين ويبدأ ببناء إمبراطوريته الإجرامية الخاصة، بينما يواجه منافسين وأعداءً يهددون طموحه",
-"qn": 2446,
-"page": "https://akwam.ss/series/5868/tulsa-king-الموسم-الرابع",
-"src": "fs"
-},
-{
-"id": "ak99a24aa3c0",
-"name": "The Substitute",
-"year": "2019",
-"type": "series",
-"section": "fo_series",
-"tmdb": 87775,
-"poster": "https://image.tmdb.org/t/p/w500/gySXt3oUJwsdgmg6qIvINIxWG1t.jpg",
-"story": "في عرض الكاميرا الخفية هذا، يتم تحويل المشاهير على يد فريق من فناني المؤثرات الخاصة ليتخفوا كمدرسين بديلين لمفاجأة فصل من الطلاب المطمئنين. سيتم التبرع بمبلغ 25000 دولار لكل مدرسة.",
-"qn": 2483,
-"page": "https://akwam.ss/series/5992/the-substitute",
 "src": "fs"
 },
 {
@@ -5887,19 +5798,6 @@
 "src": "fs"
 },
 {
-"id": "ak9952e537a7",
-"name": "Elsbeth",
-"year": "2024",
-"type": "series",
-"section": "fo_series",
-"tmdb": 226285,
-"poster": "https://image.tmdb.org/t/p/w500/7lnNSbT90qwtrn1h9TvEkVFMz2P.jpg",
-"story": "بعد مسيرتها المهنية الناجحة في شيكاغو، تستخدم Elsbeth Tascioni، المحامية الذكية ولكن غير التقليدية، وجهة نظرها الفريدة لتقديم ملاحظات فريدة ومحاصرة المجرمين اللامعين جنبًا إلى جنب مع شرطة نيويورك.",
-"qn": 4347,
-"page": "https://akwam.ss/series/5843/elsbeth-الموسم-الرابع",
-"src": "fs"
-},
-{
 "id": "ak21eabc5f79",
 "name": "Reasonable Doubt",
 "year": "2022",
@@ -6108,19 +6006,6 @@
 "src": "fs"
 },
 {
-"id": "ak27b26834f9",
-"name": "NCIS: Origins",
-"year": "2024",
-"type": "series",
-"section": "fo_series",
-"tmdb": 243006,
-"poster": "https://image.tmdb.org/t/p/w500/rntvbFEFReEHTkFwbSHhsLwilpO.jpg",
-"story": "في عام 1991، قبل سنوات من أحداث NCIS، بدأ Leroy Jethro Gibbs حياته المهنية كعميل خاص حديث العهد في مكتب NCIS Camp Pendleton الناشئ، حيث شكّل مكانه في فريق شجاع متقلب بقيادة أسطورة NCIS مايك فرانكس.",
-"qn": 5084,
-"page": "https://akwam.ss/series/5839/ncis-origins-الموسم-الثالث",
-"src": "fs"
-},
-{
 "id": "ak1dea4c559d",
 "name": "Homestead: The Series",
 "year": "2024",
@@ -6212,19 +6097,6 @@
 "src": "as"
 },
 {
-"id": "akde9cb30832",
-"name": "NCIS: New York",
-"year": "2026",
-"type": "series",
-"section": "fo_series",
-"tmdb": 319800,
-"poster": "https://image.tmdb.org/t/p/w500/ifmi1Rr9v2qckSsxhNiQIVLE51p.jpg",
-"story": "يعود العميل الخاص Sam Hanna إلى مسقط رأسه في مدينة نيويورك إلى المكتب الميداني لـ NCIS ويتعاون مع العميل الشرير Nick Schaeffer للمساعدة في قيادة فريق جديد حيث يتم تكليفهم بمهام عالية المخاطر للدفاع عن واحدة من أكثر المدن والموانئ حيوية في العالم.",
-"qn": 5544,
-"page": "https://akwam.ss/series/5838/ncis-new-york",
-"src": "fs"
-},
-{
 "id": "ak793f94d6ed",
 "name": "The Influencer Project",
 "year": "2026",
@@ -6311,7 +6183,7 @@
 "tmdb": 307825,
 "poster": "https://image.tmdb.org/t/p/w500/nEBozmg8wnhMuaXf2kBmeI48SXZ.jpg",
 "story": "بعد إدانتها بقتل ثلاثين مريضا عمدا في المستشفى التي تعمل بها، يظهر لنادية بصيص أخير من الأمل في هيئة رأفت. وبالرغم من اعترافها في لحظة ضعف بارتكاب الذنب الآثم، يتعهد الغريب الذي أرسله القدر بعتقها من حبل المشنقة.",
-"qn": 5956,
+"qn": 6224,
 "page": "https://akwam.ss/series/5997/عنبر-الموت",
 "src": "as"
 },
@@ -6324,7 +6196,7 @@
 "tmdb": 314098,
 "poster": "https://image.tmdb.org/t/p/w500/79OOgV5bGKurWJIqzHphvYx5FEg.jpg",
 "story": "في إطار من الغموض والإثارة، تنقلب رحلة مجموعة من الأصدقاء إلى كابوس حي حين يجدون أنفسهم عالقين في مكان مجهول لا تظهر معالمه خلف ستار كثيف من الضباب. هذه الجزيرة ليست مجرد يابسة وسط الماء، بل هي سجن طبيعي يخبئ في أحشائه أسراراً مرعبة وتحديات تفوق في خطورتها أعتى القراصنة.",
-"qn": 5969,
+"qn": 6237,
 "page": "https://akwam.ss/series/5943/جزيرة-الضباب",
 "src": "as"
 },
@@ -6337,7 +6209,7 @@
 "tmdb": 309165,
 "poster": "https://image.tmdb.org/t/p/w500/vVBaOytNtuZHqzoOSxH2xorBEyN.jpg",
 "story": "في إطار كوميدي، وبعد تقاعده من عمله كناظر لإحدى المدارس لسنوات طويلة، يتفرغ الناظر لرعاية عائلته، لكنه يكتشف الفوضى الكبيرة والخلل الذي أصبح من الصعب إصلاحه، ليكتشف أن إدارة شؤون الأسرة أصعب بكثير من إدارة مدرسة بأكملها.",
-"qn": 6041,
+"qn": 6309,
 "page": "https://akwam.ss/series/6009/بيت-بابا-الموسم-الثاني",
 "src": "as"
 },
@@ -6350,7 +6222,7 @@
 "tmdb": 344149,
 "poster": "https://image.tmdb.org/t/p/w500/6yBsCoRlnczcxm9E62x0I0mJ2h9.jpg",
 "story": "تتغير حياة حسن، وهو معلم تاريخ، تغيراً جذرياً بعد تعرض ابنه لحدث صادم؛ وهو تحول يضعه أمام واقع جديد، ويثير تساؤلات عديدة حول تأثير العالم الرقمي على حياة الأفراد والأسر.",
-"qn": 6108,
+"qn": 6376,
 "page": "https://akwam.ss/series/6015/عالم-افتراضي",
 "src": "as"
 },
@@ -6363,7 +6235,7 @@
 "tmdb": 341037,
 "poster": "https://image.tmdb.org/t/p/w500/pQcc44KM71aDoKUPz39iFhtb5Af.jpg",
 "story": "على متن سفينة معزولة في عرض البحر، تتحول رحلة فاخرة إلى كابوس نفسي مليء بالجرائم والغموض. وبين النوم واليقظة، تتلاشى الحدود بين الذنب والبراءة، فيما يحاول البعض تذكّر ما حدث ويسعى آخرون إلى إخفاء الحقيقة بلا أثر",
-"qn": 6184,
+"qn": 6452,
 "page": "https://akwam.ss/series/5941/ليل-خرمس",
 "src": "as"
 },
@@ -6376,8 +6248,138 @@
 "tmdb": 338385,
 "poster": "https://image.tmdb.org/t/p/w500/vBdqNzcB9QaFQ2xjhyMH0OrX7vf.jpg",
 "story": "أجبرت لانا على قول \"أوافق\" فيما لم يترك لفارس حتى حق الاعتراض. بعد سنوات، يعود ليطعن في زواج انتزع فيه الرضا بالإكراه، ليكتشف أن الحب لم يكن وحده ما سلب منه...",
-"qn": 6214,
+"qn": 6482,
 "page": "https://akwam.ss/series/5870/حب-أسود",
 "src": "as"
+},
+{
+"id": "ak27b26834f9",
+"name": "NCIS: Origins",
+"year": "2024",
+"type": "series",
+"section": "fo_series",
+"tmdb": 243006,
+"poster": "https://image.tmdb.org/t/p/w500/rntvbFEFReEHTkFwbSHhsLwilpO.jpg",
+"story": "في عام 1991، قبل سنوات من أحداث NCIS، بدأ Leroy Jethro Gibbs حياته المهنية كعميل خاص حديث العهد في مكتب NCIS Camp Pendleton الناشئ، حيث شكّل مكانه في فريق شجاع متقلب بقيادة أسطورة NCIS مايك فرانكس.",
+"qn": 6504,
+"page": "https://akwam.ss/series/5839/ncis-origins-الموسم-الثالث",
+"src": "fs"
+},
+{
+"id": "akde9cb30832",
+"name": "NCIS: New York",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 319800,
+"poster": "https://image.tmdb.org/t/p/w500/ifmi1Rr9v2qckSsxhNiQIVLE51p.jpg",
+"story": "يعود العميل الخاص Sam Hanna إلى مسقط رأسه في مدينة نيويورك إلى المكتب الميداني لـ NCIS ويتعاون مع العميل الشرير Nick Schaeffer للمساعدة في قيادة فريق جديد حيث يتم تكليفهم بمهام عالية المخاطر للدفاع عن واحدة من أكثر المدن والموانئ حيوية في العالم.",
+"qn": 6583,
+"page": "https://akwam.ss/series/5838/ncis-new-york",
+"src": "fs"
+},
+{
+"id": "ak9952e537a7",
+"name": "Elsbeth",
+"year": "2024",
+"type": "series",
+"section": "fo_series",
+"tmdb": 226285,
+"poster": "https://image.tmdb.org/t/p/w500/7lnNSbT90qwtrn1h9TvEkVFMz2P.jpg",
+"story": "بعد مسيرتها المهنية الناجحة في شيكاغو، تستخدم Elsbeth Tascioni، المحامية الذكية ولكن غير التقليدية، وجهة نظرها الفريدة لتقديم ملاحظات فريدة ومحاصرة المجرمين اللامعين جنبًا إلى جنب مع شرطة نيويورك.",
+"qn": 6661,
+"page": "https://akwam.ss/series/5843/elsbeth-الموسم-الرابع",
+"src": "fs"
+},
+{
+"id": "ak14579f6894",
+"name": "Abbott Elementary",
+"year": "2021",
+"type": "series",
+"section": "fo_series",
+"tmdb": 125935,
+"poster": "https://image.tmdb.org/t/p/w500/zk2aNVIHoapdWKOcaYp7PhX9SxD.jpg",
+"story": "في هذه الكوميديا ​​​​في مكان العمل، يتم جمع مجموعة من المعلمين المتفانين والمتحمسين - ومدير أصم قليلاً - معًا في مدرسة عامة في فيلادلفيا، حيث، على الرغم من الصعوبات المكدسة ضدهم، فإنهم مصممون على مساعدة طلابهم على النجاح في الحياة. على الرغم من أن عدد هؤلاء الموظفين الحكوميين المذهلين قد يكون أقل عددًا ويعانون من نقص التمويل، إلا أنهم يحبون ما يفعلونه - حتى لو كانوا لا يحبون موقف المنطقة التعليمية الأقل من ممتاز تجاه تعليم الأطفال.",
+"qn": 6728,
+"page": "https://akwam.ss/series/5834/abbott-elementary-الموسم-السادس",
+"src": "fs"
+},
+{
+"id": "akfffa4c1510",
+"name": "Tulsa King",
+"year": "2022",
+"type": "series",
+"section": "fo_series",
+"tmdb": 153312,
+"poster": "https://image.tmdb.org/t/p/w500/7pPmaSMKk1VVQH0oS7tceROYcZa.jpg",
+"story": "يخرج دوايت مانفريدي، زعيم مافيا من نيويورك، من السجن بعد 25 عامًا، لكن زعيمه يرسله إلى مدينة تولسا في أوكلاهوما ليبدأ حياة جديدة بعيدًا عن نفوذه السابق. هناك، يشكّل دوايت فريقًا من أشخاص غير متوقعين ويبدأ ببناء إمبراطوريته الإجرامية الخاصة، بينما يواجه منافسين وأعداءً يهددون طموحه",
+"qn": 6801,
+"page": "https://akwam.ss/series/5868/tulsa-king-الموسم-الرابع",
+"src": "fs"
+},
+{
+"id": "ak99a24aa3c0",
+"name": "The Substitute",
+"year": "2019",
+"type": "series",
+"section": "fo_series",
+"tmdb": 87775,
+"poster": "https://image.tmdb.org/t/p/w500/gySXt3oUJwsdgmg6qIvINIxWG1t.jpg",
+"story": "في عرض الكاميرا الخفية هذا، يتم تحويل المشاهير على يد فريق من فناني المؤثرات الخاصة ليتخفوا كمدرسين بديلين لمفاجأة فصل من الطلاب المطمئنين. سيتم التبرع بمبلغ 25000 دولار لكل مدرسة.",
+"qn": 6838,
+"page": "https://akwam.ss/series/5992/the-substitute",
+"src": "fs"
+},
+{
+"id": "ak1a6428ab5f",
+"name": "Nocturne",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 292741,
+"poster": "https://image.tmdb.org/t/p/w500/dQwzdwQxkONKtzzB3r4Fr9JF1Ij.jpg",
+"story": "بعدما اتضح أن إحدى ضحايا القاتل المتسلسل الشهير، \"جوريك والتر\"، لا تزال حية على عكس المتوقع، يسابق المحقق \"جونا لين\" الزمن للعثور على الشخصية الوحيدة التي لا تزال مفقودة، بينما تتخفى تلميذته \"ساغا باور\" لتنال الإجابات من القاتل شخصياً.",
+"qn": 6914,
+"page": "https://akwam.ss/series/5917/nocturne",
+"src": "fs"
+},
+{
+"id": "ak5caef6b570",
+"name": "Percy Jackson and the Olympians",
+"year": "2023",
+"type": "series",
+"section": "fo_series",
+"tmdb": 103540,
+"poster": "https://image.tmdb.org/t/p/w500/c9loCTYWZpzYBTJBvE3DtRw4DBb.jpg",
+"story": "يبحر \"بيرسي جاكسون\" إلى \"بحر الوحوش\" لإغاثة صديقه \"غروفر\" وإنقاذ المعسكر.",
+"qn": 6943,
+"page": "https://akwam.ss/series/5985/percy-jackson-and-the-olympians-الموسم-الثالث",
+"src": "fs"
+},
+{
+"id": "ak1ff554c486",
+"name": "The Kardashians",
+"year": "2022",
+"type": "series",
+"section": "fo_series",
+"tmdb": 154521,
+"poster": "https://image.tmdb.org/t/p/w500/g1U84qP4B4Y51tU0El8Y6s30KE2.jpg",
+"story": "العائلة التي تعرفها وتحبها موجودة هنا مع سلسلة جديدة تمامًا، مما يمنحهم تصريح دخول شامل إلى حياتهم. يعيد كريس وكورتني وكيم وكلوي وكيندال وكايلي الكاميرات ليكشفوا الحقيقة وراء العناوين الرئيسية. بدءًا من الضغوط الشديدة الناتجة عن إدارة أعمال تبلغ قيمتها مليارات الدولارات وحتى أوقات اللعب المضحكة والانقطاع عن المدرسة، يجلب هذا المسلسل المشاهدين إلى الحظيرة بقصة صادقة ومثيرة للاهتمام عن الحب والحياة في دائرة الضوء.",
+"qn": 7008,
+"page": "https://akwam.ss/series/5939/the-kardashians-الموسم-الثامن",
+"src": "fs"
+},
+{
+"id": "akceb528bd9c",
+"name": "Eternally Yours",
+"year": "2026",
+"type": "series",
+"section": "fo_series",
+"tmdb": 313630,
+"poster": "https://image.tmdb.org/t/p/w500/tzwHkyX36oOYThWaBtUa0yYc5l0.jpg",
+"story": "تشارلز وليز زوجان ساحران ومتزوجان من مصاصي الدماء يبلغان من العمر 500 عام، وقد استمرت علاقتهما لعدة قرون، لأن الطلاق، كمصاصي دماء، ليس خيارًا تمامًا. يتنقلون معًا في المجتمع الحديث وتواعد ابنتهم إنسانًا.",
+"qn": 7049,
+"page": "https://akwam.ss/series/5844/eternally-yours",
+"src": "fs"
 }
 ]

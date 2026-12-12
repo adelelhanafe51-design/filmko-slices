@@ -1,0 +1,31 @@
+name: playback-probe
+run-name: playback-probe
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "title ids, space separated (empty = first titles that have a sealed k doc)"
+        required: false
+      refs:
+        description: "raw tg:// refs to test, one per line (optional)"
+        required: false
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      WEB_KEY: ${{ secrets.WEB_KEY }}
+      WORKER: https://filmko-cron.maser0000000.workers.dev
+      IDS: ${{ inputs.ids }}
+      REFS: ${{ inputs.refs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: range requests against the real playback endpoint
+        run: node tools/playback_probe.mjs

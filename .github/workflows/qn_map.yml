@@ -1,0 +1,30 @@
+# نشر خريطة الأرقام القصيرة /cat/qn.json لوحدها.
+# ليه؟ خطوة تصدير الكتالوج في catalog.yml بتقرا Firestore، ولما Firestore بيرد 429 الـjob بيقف قبل
+# خطوة الأرقام، فالروابط القصيرة ما بتتنشرش. الخطوة دي بتقرا الكتالوج الاستاتيك المنشور أصلًا
+# (work/cat/index.json أو /cat/index.json) وبتنشر qn.json بس: catalog_deploy.py بيعمل clone للنسخة
+# الحالية ويستبدل الملفات اللي في work/cat، فمفيش أي ملف تاني بيتغيّر.
+name: qn map
+run-name: qn map ${{ github.run_number }}
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qnmap
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: build the static short-number map /cat/qn.json (no Firestore read)
+        env:
+          SEAL_KEY: ${{ secrets.SEAL_KEY }}
+        run: node tools/cat_qn.mjs
+      - name: deploy /cat/ (clone the live version, only the files in work/cat change)
+        run: python3 tools/catalog_deploy.py

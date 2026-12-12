@@ -1,0 +1,127 @@
+name: series-slice
+run-name: series-slice ${{ inputs.from }}-${{ inputs.to }} x${{ inputs.jobs }}
+# Feeds the guard from a list of series page URLs (tools/series_src.tsv, from the user's episodes.tsv scan)
+# instead of crawling listing pages. One guard run per series: it opens the page, derives the catalog key
+# from the page itself (sha1 of name|year|kind), enumerates the episodes in order and queues them.
+# The range is split into `jobs` contiguous slices so one dispatch fills the account's job slots.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: first line of tools/series_src.tsv (1-based, inclusive)
+        required: true
+      to:
+        description: last line (inclusive)
+        required: true
+      jobs:
+        description: how many parallel slices (GitHub allows 20 concurrent jobs per account)
+        required: false
+        default: "20"
+      budget:
+        description: minutes of work per slice before it stops cleanly
+        required: false
+        default: "75"
+      src:
+        description: list file (url<TAB>section). default tools/series_src.tsv
+        required: false
+        default: tools/series_src.tsv
+permissions:
+  contents: write
+  actions: write
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ranges: ${{ steps.p.outputs.ranges }}
+    steps:
+      - id: p
+        shell: bash
+        env:
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+          JOBS: ${{ inputs.jobs }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          a = int(os.environ["FROM"]); b = int(os.environ["TO"]); n = max(1, int(os.environ["JOBS"]))
+          total = b - a + 1
+          step = -(-total // n)
+          out = []
+          s = a
+          while s <= b:
+              e = min(b, s + step - 1)
+              out.append([s, e]); s = e + 1
+          print("ranges=" + json.dumps(out))
+          PY
+  slice:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        range: ${{ fromJson(needs.plan.outputs.ranges) }}
+    env:
+      FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+      SEAL_KEY: ${{ secrets.SEAL_KEY }}
+      TMDB_KEY: ${{ secrets.TMDB_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      GH_RD1: ${{ secrets.GH_RD1 }}
+      GH_RD2: ${{ secrets.GH_RD2 }}
+      GH_EXTRA: ${{ secrets.GH_EXTRA }}
+      SRC: akwam
+      MODE: old
+      MAX_ITEMS: "200"
+      MAX_PAGES: "1"
+      FETCH_CAP: "6"
+      BUDGET: ${{ inputs.budget }}
+      A: ${{ matrix.range[0] }}
+      B: ${{ matrix.range[1] }}
+      SRCFILE: ${{ inputs.src || 'tools/series_src.tsv' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: guard, one series page at a time
+        shell: bash
+        run: |
+          set +e
+          echo "slice lines $A-$B"
+          bash tools/accts.sh || true
+          t0=$(date +%s); n=0; ok=0; bad=0
+          sed -n "${A},${B}p" "${SRCFILE}" | while IFS=$'\t' read -r u sec; do
+            [ -n "$u" ] || continue
+            now=$(date +%s)
+            if [ $((now - t0)) -ge $(( BUDGET * 60 )) ]; then echo "BUDGET_REACHED after $n series"; break; fi
+            case "$sec" in
+              ar_series|ar_movie) s=am ;;
+              en_series|fo_movie|en_movie) s=fm ;;
+              *) s=as ;;
+            esac
+            case "$sec" in ar_series) s=as ;; en_series) s=fs ;; esac
+            s0=$(date +%s)
+            ONLY_URL="$u" SEC_ONLY="$s" timeout 200 python3 tools/akwam.py > "/tmp/s.log" 2>&1
+            rc=$?
+            echo "SERIES_DONE rc=$rc $(( $(date +%s) - s0 ))s $u"
+            tail -4 /tmp/s.log | sed 's/^/    /'
+            n=$((n+1))
+            [ "$rc" = 0 ] && ok=$((ok+1)) || bad=$((bad+1))
+          done
+          echo "SERIES_SLICE_END $A-$B n=$n ok=$ok bad=$bad"
+      - name: keep the dedupe and skip ledgers
+        if: always()
+        run: |
+          set +e
+          git config user.name bot; git config user.email bot@users.noreply.github.com
+          git add state/srckeys.tsv state/skipped.tsv tools/redo_queue.tsv state/queue.tsv 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -qm "series-slice $A-$B: ledgers + queue" || true
+            for i in 1 2 3; do
+              git fetch -q origin main || true
+              git rebase -q origin/main >/dev/null 2>&1 || git rebase --abort >/dev/null 2>&1 || true
+              git push -q origin HEAD:main && break || sleep $((i * 2))
+            done
+          fi
